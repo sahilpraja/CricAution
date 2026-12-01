@@ -1,0 +1,366 @@
+package com.dpl.service.impl;
+
+import com.dpl.dto.admin.*;
+import com.dpl.dto.auction.AuctionResponse;
+import com.dpl.dto.player.PlayerCreateRequest;
+import com.dpl.dto.player.PlayerResponse;
+import com.dpl.dto.player.PlayerUpdateRequest;
+import com.dpl.entity.*;
+import com.dpl.enums.LotStatus;
+import com.dpl.enums.AuctionStatus;
+import com.dpl.exception.BadRequestException;
+import com.dpl.exception.ResourceNotFoundException;
+import com.dpl.repository.*;
+import com.dpl.service.AdminService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.util.*;
+import java.util.stream.Collectors;
+
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class AdminServiceImpl implements AdminService {
+
+    private final UserRepository userRepository;
+    private final FranchiseRepository franchiseRepository;
+    private final PlayerRepository playerRepository;
+    private final AuctionRepository auctionRepository;
+    private final AuctionLotRepository auctionLotRepository;
+    private final AuctionSelectedPlayerRepository auctionSelectedPlayerRepository;
+    private final LeagueRepository leagueRepository;
+    private final LeagueMemberRepository leagueMemberRepository;
+    private final PlayerPurchaseRepository playerPurchaseRepository;
+    private final PlayerDailyPointRepository playerDailyPointRepository;
+    private final FinalSeasonResultRepository finalSeasonResultRepository;
+
+    @Override
+    @Transactional(readOnly = true)
+    public AdminOverviewStatsResponse getOverviewStats() {
+        long totalUsers = userRepository.count();
+        long totalFranchises = franchiseRepository.count();
+        long totalPlayers = playerRepository.count();
+        long totalAuctions = auctionRepository.count();
+
+        long totalAuctionedPlayers = auctionLotRepository.count();
+        long totalSold = auctionLotRepository.countByStatus(LotStatus.SOLD);
+        long totalUnsold = auctionLotRepository.countByStatus(LotStatus.UNSOLD);
+
+        Optional<League> activeLeagueOpt = leagueRepository.findAll().stream().findFirst();
+        UUID activeLeagueId = activeLeagueOpt.map(League::getId).orElse(null);
+        String activeLeagueName = activeLeagueOpt.map(League::getName).orElse("No League Created");
+
+        long totalMembers = 0;
+        int maxMemberCapacity = 4;
+        int availableSlots = 0;
+        long totalSelectedAuctionPlayers = 0;
+
+        String auctionStatus = "NO_ACTIVE_AUCTION";
+        if (activeLeagueOpt.isPresent()) {
+            League activeLeague = activeLeagueOpt.get();
+            totalMembers = leagueMemberRepository.countByLeagueId(activeLeague.getId());
+            maxMemberCapacity = activeLeague.getMaxTeams() != null ? activeLeague.getMaxTeams() : 4;
+            availableSlots = Math.max(0, maxMemberCapacity - (int) totalMembers);
+
+            Optional<Auction> auctionOpt = auctionRepository.findByLeagueId(activeLeague.getId());
+            if (auctionOpt.isPresent()) {
+                auctionStatus = auctionOpt.get().getStatus().name();
+                totalSelectedAuctionPlayers = auctionSelectedPlayerRepository.countByAuctionId(auctionOpt.get().getId());
+            }
+        }
+
+        BigDecimal totalPoints = playerDailyPointRepository.findAll().stream()
+                .map(PlayerDailyPoint::getPoints)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        return AdminOverviewStatsResponse.builder()
+                .totalUsers(totalUsers)
+                .totalMembers(totalMembers)
+                .maxMemberCapacity(maxMemberCapacity)
+                .availableMemberSlots(availableSlots)
+                .totalFranchises(totalFranchises)
+                .totalRegisteredPlayers(totalPlayers)
+                .totalAuctions(totalAuctions)
+                .totalSelectedAuctionPlayers(totalSelectedAuctionPlayers)
+                .totalAuctionedPlayers(totalAuctionedPlayers)
+                .totalSoldPlayers(totalSold)
+                .totalUnsoldPlayers(totalUnsold)
+                .currentAuctionStatus(auctionStatus)
+                .activeLeagueId(activeLeagueId)
+                .activeLeagueName(activeLeagueName)
+                .totalFantasyPointsAwarded(totalPoints)
+                .build();
+    }
+
+    @Override
+    @Transactional
+    public PlayerResponse addPlayer(PlayerCreateRequest request) {
+        Player player = Player.builder()
+                .fullName(request.getFullName())
+                .imageUrl(request.getImageUrl() != null && !request.getImageUrl().isBlank()
+                        ? request.getImageUrl()
+                        : "https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?w=400&auto=format&fit=crop&q=60")
+                .country(request.getCountry())
+                .battingStyle(request.getBattingStyle())
+                .bowlingStyle(request.getBowlingStyle())
+                .playerRole(request.getPlayerRole())
+                .iplTeam(request.getIplTeam())
+                .isOverseas(request.getIsOverseas())
+                .basePriceCr(request.getBasePriceCr())
+                .isActive(request.getIsActive() != null ? request.getIsActive() : true)
+                .build();
+
+        Player saved = playerRepository.save(player);
+        log.info("Super Admin added new player: {} ({})", saved.getFullName(), saved.getPlayerRole());
+        return toPlayerResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public PlayerResponse updatePlayer(UUID playerId, PlayerUpdateRequest request) {
+        Player player = playerRepository.findById(playerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Player not found: " + playerId));
+
+        if (request.getFullName() != null) player.setFullName(request.getFullName());
+        if (request.getImageUrl() != null) player.setImageUrl(request.getImageUrl());
+        if (request.getCountry() != null) player.setCountry(request.getCountry());
+        if (request.getBattingStyle() != null) player.setBattingStyle(request.getBattingStyle());
+        if (request.getBowlingStyle() != null) player.setBowlingStyle(request.getBowlingStyle());
+        if (request.getPlayerRole() != null) player.setPlayerRole(request.getPlayerRole());
+        if (request.getIplTeam() != null) player.setIplTeam(request.getIplTeam());
+        if (request.getIsOverseas() != null) player.setIsOverseas(request.getIsOverseas());
+        if (request.getBasePriceCr() != null) player.setBasePriceCr(request.getBasePriceCr());
+        if (request.getIsActive() != null) player.setIsActive(request.getIsActive());
+
+        Player saved = playerRepository.save(player);
+        log.info("Super Admin updated player: {}", saved.getFullName());
+        return toPlayerResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public void deletePlayer(UUID playerId) {
+        Player player = playerRepository.findById(playerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Player not found: " + playerId));
+
+        // Validate not already purchased
+        if (playerPurchaseRepository.existsByPlayerId(playerId)) {
+            throw new BadRequestException("Cannot delete player '" + player.getFullName() + "' because they have already been purchased by a franchise!");
+        }
+
+        playerRepository.delete(player);
+        log.info("Super Admin deleted player: {}", player.getFullName());
+    }
+
+    @Override
+    @Transactional
+    public PlayerResponse togglePlayerActive(UUID playerId) {
+        Player player = playerRepository.findById(playerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Player not found: " + playerId));
+
+        player.setIsActive(!Boolean.TRUE.equals(player.getIsActive()));
+        Player saved = playerRepository.save(player);
+        log.info("Super Admin toggled active status of player '{}' to {}", saved.getFullName(), saved.getIsActive());
+        return toPlayerResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public AuctionResponse createAuction(CreateAuctionRequest request) {
+        League league = leagueRepository.findById(request.getLeagueId())
+                .orElseThrow(() -> new ResourceNotFoundException("League not found: " + request.getLeagueId()));
+
+        Auction auction = auctionRepository.findByLeagueId(request.getLeagueId())
+                .orElseGet(() -> Auction.builder().league(league).build());
+
+        auction.setName(request.getName());
+        auction.setDescription(request.getDescription());
+        auction.setPlayerLimit(request.getPlayerLimit());
+        auction.setMinBidIncrementCr(request.getMinBidIncrementCr());
+        auction.setTimerSeconds(request.getTimerSeconds());
+        auction.setScheduledAt(request.getScheduledAt());
+        auction.setStatus(AuctionStatus.NOT_STARTED);
+        auction.setIsLocked(false);
+
+        Auction saved = auctionRepository.save(auction);
+        log.info("Super Admin configured auction '{}' for league '{}'", saved.getName(), league.getName());
+        return toAuctionResponse(saved);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public AuctionResponse getAuction(UUID auctionId) {
+        Auction auction = auctionRepository.findById(auctionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Auction not found: " + auctionId));
+        return toAuctionResponse(auction);
+    }
+
+    @Override
+    @Transactional
+    public List<PlayerResponse> selectAuctionPlayers(UUID auctionId, SelectAuctionPlayersRequest request) {
+        Auction auction = auctionRepository.findById(auctionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Auction not found: " + auctionId));
+
+        if (Boolean.TRUE.equals(auction.getIsLocked()) || auction.getStatus() == AuctionStatus.IN_PROGRESS) {
+            throw new BadRequestException("Auction player selection is locked while auction is active!");
+        }
+
+        if (auction.getPlayerLimit() != null && request.getPlayerIds().size() > auction.getPlayerLimit()) {
+            throw new BadRequestException("Selected " + request.getPlayerIds().size() + " players, exceeding auction limit of " + auction.getPlayerLimit());
+        }
+
+        // Clear previous selections and flush immediately before saving new pool
+        auctionSelectedPlayerRepository.deleteByAuctionId(auctionId);
+        auctionSelectedPlayerRepository.flush();
+
+        List<Player> players = playerRepository.findAllById(request.getPlayerIds());
+        List<AuctionSelectedPlayer> selections = new ArrayList<>();
+
+        for (Player p : players) {
+            selections.add(AuctionSelectedPlayer.builder()
+                    .auction(auction)
+                    .player(p)
+                    .build());
+        }
+
+        auctionSelectedPlayerRepository.saveAll(selections);
+        log.info("Super Admin selected {} players for auction '{}'", selections.size(), auction.getName());
+
+        return players.stream().map(this::toPlayerResponse).collect(Collectors.toList());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<PlayerResponse> getAuctionSelectedPlayers(UUID auctionId) {
+        List<AuctionSelectedPlayer> list = auctionSelectedPlayerRepository.findByAuctionId(auctionId);
+        return list.stream()
+                .map(asp -> toPlayerResponse(asp.getPlayer()))
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    @Transactional
+    public AuctionResponse lockAuctionSelection(UUID auctionId, boolean isLocked) {
+        Auction auction = auctionRepository.findById(auctionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Auction not found: " + auctionId));
+
+        auction.setIsLocked(isLocked);
+        Auction saved = auctionRepository.save(auction);
+        log.info("Super Admin set auction '{}' locked status to {}", saved.getName(), isLocked);
+        return toAuctionResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public FinalSeasonResultResponse updateFinalSeasonResults(UUID leagueId, UpdateFinalResultRequest request) {
+        League league = leagueRepository.findById(leagueId)
+                .orElseThrow(() -> new ResourceNotFoundException("League not found: " + leagueId));
+
+        FinalSeasonResult result = finalSeasonResultRepository.findByLeagueId(leagueId)
+                .orElseGet(() -> FinalSeasonResult.builder().league(league).build());
+
+        if (request.getWinnerFranchiseId() != null) {
+            result.setWinnerFranchise(franchiseRepository.findById(request.getWinnerFranchiseId()).orElse(null));
+        }
+        if (request.getRunnerUpFranchiseId() != null) {
+            result.setRunnerUpFranchise(franchiseRepository.findById(request.getRunnerUpFranchiseId()).orElse(null));
+        }
+        if (request.getThirdPlaceFranchiseId() != null) {
+            result.setThirdPlaceFranchise(franchiseRepository.findById(request.getThirdPlaceFranchiseId()).orElse(null));
+        }
+        if (request.getLastPlaceFranchiseId() != null) {
+            result.setLastPlaceFranchise(franchiseRepository.findById(request.getLastPlaceFranchiseId()).orElse(null));
+        }
+        if (request.getTreatStatus() != null) {
+            result.setTreatStatus(request.getTreatStatus());
+        }
+        if (request.getTreatDate() != null) {
+            result.setTreatDate(request.getTreatDate());
+        }
+        if (request.getTreatVenue() != null) {
+            result.setTreatVenue(request.getTreatVenue());
+        }
+        if (request.getTreatPhotoUrl() != null) {
+            result.setTreatPhotoUrl(request.getTreatPhotoUrl());
+        }
+        if (request.getTreatNotes() != null) {
+            result.setTreatNotes(request.getTreatNotes());
+        }
+
+        FinalSeasonResult saved = finalSeasonResultRepository.save(result);
+        log.info("Super Admin updated final season results for league '{}': treatStatus={}", league.getName(), saved.getTreatStatus());
+        return toFinalSeasonResultResponse(saved);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public FinalSeasonResultResponse getFinalSeasonResults(UUID leagueId) {
+        FinalSeasonResult result = finalSeasonResultRepository.findByLeagueId(leagueId)
+                .orElseThrow(() -> new ResourceNotFoundException("Final season results not yet initialized for league: " + leagueId));
+        return toFinalSeasonResultResponse(result);
+    }
+
+    private FinalSeasonResultResponse toFinalSeasonResultResponse(FinalSeasonResult r) {
+        return FinalSeasonResultResponse.builder()
+                .id(r.getId())
+                .leagueId(r.getLeague().getId())
+                .leagueName(r.getLeague().getName())
+                .winnerFranchiseId(r.getWinnerFranchise() != null ? r.getWinnerFranchise().getId() : null)
+                .winnerFranchiseName(r.getWinnerFranchise() != null ? r.getWinnerFranchise().getName() : null)
+                .runnerUpFranchiseId(r.getRunnerUpFranchise() != null ? r.getRunnerUpFranchise().getId() : null)
+                .runnerUpFranchiseName(r.getRunnerUpFranchise() != null ? r.getRunnerUpFranchise().getName() : null)
+                .thirdPlaceFranchiseId(r.getThirdPlaceFranchise() != null ? r.getThirdPlaceFranchise().getId() : null)
+                .thirdPlaceFranchiseName(r.getThirdPlaceFranchise() != null ? r.getThirdPlaceFranchise().getName() : null)
+                .lastPlaceFranchiseId(r.getLastPlaceFranchise() != null ? r.getLastPlaceFranchise().getId() : null)
+                .lastPlaceFranchiseName(r.getLastPlaceFranchise() != null ? r.getLastPlaceFranchise().getName() : null)
+                .treatStatus(r.getTreatStatus())
+                .treatDate(r.getTreatDate())
+                .treatVenue(r.getTreatVenue())
+                .treatPhotoUrl(r.getTreatPhotoUrl())
+                .treatNotes(r.getTreatNotes())
+                .createdAt(r.getCreatedAt())
+                .updatedAt(r.getUpdatedAt())
+                .build();
+    }
+
+    private PlayerResponse toPlayerResponse(Player p) {
+        return PlayerResponse.builder()
+                .id(p.getId())
+                .externalApiId(p.getExternalApiId())
+                .fullName(p.getFullName())
+                .imageUrl(p.getImageUrl())
+                .country(p.getCountry())
+                .battingStyle(p.getBattingStyle())
+                .bowlingStyle(p.getBowlingStyle())
+                .playerRole(p.getPlayerRole())
+                .iplTeam(p.getIplTeam())
+                .isOverseas(p.getIsOverseas())
+                .basePriceCr(p.getBasePriceCr())
+                .isActive(p.getIsActive())
+                .build();
+    }
+
+    private AuctionResponse toAuctionResponse(Auction a) {
+        int selectedCount = (int) auctionSelectedPlayerRepository.countByAuctionId(a.getId());
+        return AuctionResponse.builder()
+                .id(a.getId())
+                .leagueId(a.getLeague().getId())
+                .leagueName(a.getLeague().getName())
+                .name(a.getName())
+                .description(a.getDescription())
+                .playerLimit(a.getPlayerLimit())
+                .minBidIncrementCr(a.getMinBidIncrementCr())
+                .timerSeconds(a.getTimerSeconds())
+                .scheduledAt(a.getScheduledAt())
+                .isLocked(a.getIsLocked())
+                .status(a.getStatus())
+                .selectedPlayersCount(selectedCount)
+                .createdAt(a.getCreatedAt())
+                .updatedAt(a.getUpdatedAt())
+                .build();
+    }
+}

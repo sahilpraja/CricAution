@@ -1,0 +1,549 @@
+
+package com.dpl.service.impl;
+
+import com.dpl.dto.auction.AuctionHistoryItemResponse;
+import com.dpl.dto.auction.AuctionStateResponse;
+import com.dpl.dto.auction.NominatePlayerRequest;
+import com.dpl.dto.auction.PlaceBidRequest;
+import com.dpl.dto.league.FranchiseResponse;
+import com.dpl.dto.player.PlayerResponse;
+import com.dpl.entity.*;
+import com.dpl.enums.AuctionStatus;
+import com.dpl.enums.LotStatus;
+import com.dpl.exception.BadRequestException;
+import com.dpl.exception.ResourceNotFoundException;
+import com.dpl.repository.*;
+import com.dpl.service.AuctionService;
+import com.dpl.websocket.AuctionWebSocketMessage;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.*;
+import java.util.stream.Collectors;
+
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class AuctionServiceImpl implements AuctionService {
+
+    private final AuctionRepository auctionRepository;
+    private final AuctionLotRepository auctionLotRepository;
+    private final AuctionBidRepository auctionBidRepository;
+    private final PlayerPurchaseRepository playerPurchaseRepository;
+    private final LeagueRepository leagueRepository;
+    private final FranchiseRepository franchiseRepository;
+    private final PlayerRepository playerRepository;
+    private final AuctionSelectedPlayerRepository auctionSelectedPlayerRepository;
+    private final SimpMessagingTemplate messagingTemplate;
+
+    private static final Object AUCTION_LOCK = new Object();
+
+    @Override
+    @Transactional
+    public AuctionStateResponse getAuctionState(UUID leagueId) {
+        Auction auction = getOrCreateAuction(leagueId);
+        return buildAuctionStateResponse(auction);
+    }
+
+    @Override
+    @Transactional
+    public AuctionStateResponse startAuction(UUID leagueId, UUID userId) {
+        synchronized (AUCTION_LOCK) {
+            Auction auction = getOrCreateAuction(leagueId);
+            auction.setStatus(AuctionStatus.IN_PROGRESS);
+            auctionRepository.save(auction);
+
+            AuctionStateResponse state = buildAuctionStateResponse(auction);
+            broadcastAuctionUpdate(leagueId, "AUCTION_STARTED", "Live auction has commenced!", state);
+            return state;
+        }
+    }
+
+    @Override
+    @Transactional
+    public AuctionStateResponse pauseAuction(UUID leagueId, UUID userId) {
+        synchronized (AUCTION_LOCK) {
+            Auction auction = getOrCreateAuction(leagueId);
+            auction.setStatus(AuctionStatus.PAUSED);
+            auctionRepository.save(auction);
+
+            AuctionStateResponse state = buildAuctionStateResponse(auction);
+            broadcastAuctionUpdate(leagueId, "AUCTION_PAUSED", "Auction paused by member", state);
+            return state;
+        }
+    }
+
+    @Override
+    @Transactional
+    public AuctionStateResponse nominatePlayer(UUID leagueId, NominatePlayerRequest request, UUID userId) {
+        synchronized (AUCTION_LOCK) {
+            Auction auction = getOrCreateAuction(leagueId);
+
+            if (auction.getStatus() != AuctionStatus.IN_PROGRESS) {
+                auction.setStatus(AuctionStatus.IN_PROGRESS);
+            }
+
+            // Check if there is already an active lot in auction
+            if (auction.getCurrentLotId() != null) {
+                Optional<AuctionLot> currentLotOpt = auctionLotRepository.findById(auction.getCurrentLotId());
+                if (currentLotOpt.isPresent() && currentLotOpt.get().getStatus() == LotStatus.IN_AUCTION) {
+                    throw new BadRequestException("Another player is currently on the auction block!");
+                }
+            }
+
+            Player player = playerRepository.findById(request.getPlayerId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Player not found"));
+
+            // Ensure player is not already purchased in this league
+            if (playerPurchaseRepository.existsByLeagueIdAndPlayerId(leagueId, player.getId())) {
+                throw new BadRequestException(
+                        "Player '" + player.getFullName() + "' has already been purchased in this league!");
+            }
+
+            // If Super Admin selected specific players, enforce participation
+            if (auctionSelectedPlayerRepository.countByAuctionId(auction.getId()) > 0) {
+                if (!auctionSelectedPlayerRepository.existsByAuctionIdAndPlayerId(auction.getId(), player.getId())) {
+                    throw new BadRequestException(
+                            "Player '" + player.getFullName() + "' is not in the Super-Admin-selected auction pool!");
+                }
+            }
+
+            long lotCount = auctionLotRepository.countByAuctionId(auction.getId());
+
+            AuctionLot lot = AuctionLot.builder()
+                    .auction(auction)
+                    .player(player)
+                    .lotNumber((int) lotCount + 1)
+                    .status(LotStatus.IN_AUCTION)
+                    .startingPriceCr(player.getBasePriceCr())
+                    .currentBidCr(player.getBasePriceCr())
+                    .winningFranchise(null)
+                    .timerExpiresAt(Instant.now().plusSeconds(auction.getTimerSeconds()))
+                    .build();
+
+            AuctionLot savedLot = auctionLotRepository.save(lot);
+            auction.setCurrentLotId(savedLot.getId());
+            auctionRepository.save(auction);
+
+            AuctionStateResponse state = buildAuctionStateResponse(auction);
+            broadcastAuctionUpdate(leagueId, "PLAYER_NOMINATED", "Nominated " + player.getFullName() + " for auction!",
+                    state);
+            return state;
+        }
+    }
+
+    @Override
+    @Transactional
+    public AuctionStateResponse nominateNextAvailablePlayer(UUID leagueId, UUID userId) {
+        synchronized (AUCTION_LOCK) {
+            Auction auction = getOrCreateAuction(leagueId);
+
+            // Find all players purchased or already auctioned in this league
+            List<PlayerPurchase> purchases = playerPurchaseRepository.findByLeagueIdOrderByPurchasedAtDesc(leagueId);
+            Set<UUID> excludedPlayerIds = purchases.stream().map(p -> p.getPlayer().getId())
+                    .collect(Collectors.toSet());
+
+            List<AuctionLot> lots = auctionLotRepository.findByAuctionIdOrderByLotNumberAsc(auction.getId());
+            lots.forEach(l -> excludedPlayerIds.add(l.getPlayer().getId()));
+
+            // If Super Admin has selected specific players for this auction, restrict to
+            // that pool!
+            List<AuctionSelectedPlayer> selectedPlayers = auctionSelectedPlayerRepository
+                    .findByAuctionId(auction.getId());
+            List<Player> candidatePool = selectedPlayers.isEmpty()
+                    ? playerRepository.findByIsActiveTrue()
+                    : selectedPlayers.stream().map(AuctionSelectedPlayer::getPlayer).collect(Collectors.toList());
+
+            Player nextPlayer = candidatePool.stream()
+                    .filter(p -> !excludedPlayerIds.contains(p.getId()))
+                    .findFirst()
+                    .orElseThrow(() -> new BadRequestException(
+                            "All participating players in this auction pool have been nominated!"));
+
+            return nominatePlayer(leagueId, new NominatePlayerRequest(nextPlayer.getId()), userId);
+        }
+    }
+
+    @Override
+    @Transactional
+    public AuctionStateResponse placeBid(UUID leagueId, PlaceBidRequest request, UUID userId) {
+        synchronized (AUCTION_LOCK) {
+            Auction auction = getOrCreateAuction(leagueId);
+
+            if (auction.getStatus() != AuctionStatus.IN_PROGRESS) {
+                throw new BadRequestException("Auction is not currently in progress");
+            }
+
+            if (auction.getCurrentLotId() == null) {
+                throw new BadRequestException("No player is currently on the auction block");
+            }
+
+            AuctionLot lot = auctionLotRepository.findById(request.getAuctionLotId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Auction lot not found"));
+
+            if (lot.getStatus() != LotStatus.IN_AUCTION) {
+                throw new BadRequestException("This player lot is no longer open for bidding");
+            }
+
+            // Verify bidder's franchise
+            Franchise franchise = franchiseRepository.findByLeagueIdAndUserId(leagueId, userId)
+                    .orElseThrow(() -> new BadRequestException("You do not own a franchise in this league"));
+
+            // Validation: Cannot bid against oneself
+            if (lot.getWinningFranchise() != null && lot.getWinningFranchise().getId().equals(franchise.getId())) {
+                throw new BadRequestException("Your franchise already holds the highest bid!");
+            }
+
+            // Squad limit check: max 25 players
+            long squadCount = playerPurchaseRepository.countByFranchiseId(franchise.getId());
+            if (squadCount >= 25) {
+                throw new BadRequestException("Franchise squad size limit (25 players) reached!");
+            }
+
+            // Minimum purse check
+            BigDecimal bidAmount = request.getBidAmountCr();
+            if (franchise.getRemainingPurseCr().compareTo(bidAmount) < 0) {
+                throw new BadRequestException(
+                        "Insufficient purse! Remaining purse: ₹" + franchise.getRemainingPurseCr() + " Cr");
+            }
+
+            // Purse reservation for minimum squad size (18 players):
+            // Every remaining unfilled slot up to 18 needs at least 0.20 Cr base price
+            int minSquad = auction.getLeague().getMinSquadSize();
+            long slotsRemainingToMin = Math.max(0, minSquad - (squadCount + 1));
+            BigDecimal minReserveNeeded = new BigDecimal("0.20").multiply(BigDecimal.valueOf(slotsRemainingToMin));
+            BigDecimal remainingAfterBid = franchise.getRemainingPurseCr().subtract(bidAmount);
+
+            if (remainingAfterBid.compareTo(minReserveNeeded) < 0) {
+                throw new BadRequestException("Cannot bid ₹" + bidAmount + " Cr: You must reserve at least ₹" +
+                        minReserveNeeded + " Cr to afford minimum squad size (" + minSquad
+                        + " players) at base price!");
+            }
+
+            // Bid increment validation
+            BigDecimal currentBid = lot.getCurrentBidCr();
+            if (lot.getWinningFranchise() != null) {
+                BigDecimal minIncrement = calculateMinimumIncrement(currentBid);
+                BigDecimal minRequiredBid = currentBid.add(minIncrement);
+                if (bidAmount.compareTo(minRequiredBid) < 0) {
+                    throw new BadRequestException(
+                            "Bid must be at least ₹" + minRequiredBid + " Cr (increment: ₹" + minIncrement + " Cr)");
+                }
+            } else {
+                // First bid on this lot: must be at least starting price
+                if (bidAmount.compareTo(lot.getStartingPriceCr()) < 0) {
+                    throw new BadRequestException(
+                            "Opening bid must be at least base price: ₹" + lot.getStartingPriceCr() + " Cr");
+                }
+            }
+
+            // Valid bid: Update lot and reset timer to 20 seconds
+            lot.setCurrentBidCr(bidAmount);
+            lot.setWinningFranchise(franchise);
+            lot.setTimerExpiresAt(Instant.now().plusSeconds(auction.getTimerSeconds()));
+            auctionLotRepository.save(lot);
+
+            // Record audit history bid
+            AuctionBid bid = AuctionBid.builder()
+                    .auctionLot(lot)
+                    .franchise(franchise)
+                    .user(franchise.getUser())
+                    .bidAmountCr(bidAmount)
+                    .build();
+            auctionBidRepository.save(bid);
+
+            AuctionStateResponse state = buildAuctionStateResponse(auction);
+            String message = franchise.getName() + " (" + franchise.getShortCode() + ") bid ₹" + bidAmount + " Cr!";
+            broadcastAuctionUpdate(leagueId, "BID_PLACED", message, state);
+
+            return state;
+        }
+    }
+
+    @Override
+    @Transactional
+    public AuctionStateResponse reAuctionLot(UUID leagueId, UUID lotId, UUID userId) {
+        synchronized (AUCTION_LOCK) {
+            Auction auction = getOrCreateAuction(leagueId);
+            AuctionLot lot = auctionLotRepository.findById(lotId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Lot not found"));
+
+            if (lot.getStatus() != LotStatus.UNSOLD) {
+                throw new BadRequestException("Only unsold player lots can be re-auctioned!");
+            }
+
+            lot.setStatus(LotStatus.IN_AUCTION);
+            lot.setCurrentBidCr(lot.getStartingPriceCr());
+            lot.setWinningFranchise(null);
+            lot.setTimerExpiresAt(Instant.now().plusSeconds(auction.getTimerSeconds()));
+            auctionLotRepository.save(lot);
+
+            auction.setCurrentLotId(lot.getId());
+            auction.setStatus(AuctionStatus.IN_PROGRESS);
+            auctionRepository.save(auction);
+
+            AuctionStateResponse state = buildAuctionStateResponse(auction);
+            broadcastAuctionUpdate(leagueId, "PLAYER_NOMINATED", "Re-auctioning " + lot.getPlayer().getFullName() + "!",
+                    state);
+            return state;
+        }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<AuctionHistoryItemResponse> getAuctionHistory(UUID leagueId) {
+        Auction auction = auctionRepository.findByLeagueId(leagueId)
+                .orElseThrow(() -> new ResourceNotFoundException("Auction not found"));
+
+        List<AuctionLot> lots = auctionLotRepository.findByAuctionIdOrderByLotNumberAsc(auction.getId());
+
+        return lots.stream()
+                .filter(l -> l.getStatus() == LotStatus.SOLD || l.getStatus() == LotStatus.UNSOLD)
+                .map(l -> AuctionHistoryItemResponse.builder()
+                        .lotId(l.getId())
+                        .lotNumber(l.getLotNumber())
+                        .player(toPlayerResponse(l.getPlayer()))
+                        .status(l.getStatus())
+                        .finalPriceCr(l.getStatus() == LotStatus.SOLD ? l.getCurrentBidCr() : BigDecimal.ZERO)
+                        .winningFranchiseId(l.getWinningFranchise() != null ? l.getWinningFranchise().getId() : null)
+                        .winningFranchiseName(
+                                l.getWinningFranchise() != null ? l.getWinningFranchise().getName() : null)
+                        .winningFranchiseShortCode(
+                                l.getWinningFranchise() != null ? l.getWinningFranchise().getShortCode() : null)
+                        .winningOwnerName(
+                                l.getWinningFranchise() != null ? l.getWinningFranchise().getUser().getFullName()
+                                        : null)
+                        .completedAt(l.getUpdatedAt())
+                        .build())
+                .collect(Collectors.toList());
+    }
+
+    @Scheduled(fixedRate = 1000)
+    @Override
+    @Transactional
+    public void processTimerTick() {
+        List<Auction> activeAuctions = auctionRepository.findAll().stream()
+                .filter(a -> a.getStatus() == AuctionStatus.IN_PROGRESS && a.getCurrentLotId() != null)
+                .toList();
+
+        for (Auction auction : activeAuctions) {
+            synchronized (AUCTION_LOCK) {
+                Optional<AuctionLot> lotOpt = auctionLotRepository.findById(auction.getCurrentLotId());
+                if (lotOpt.isEmpty() || lotOpt.get().getStatus() != LotStatus.IN_AUCTION) {
+                    continue;
+                }
+
+                AuctionLot lot = lotOpt.get();
+                Instant now = Instant.now();
+
+                if (lot.getTimerExpiresAt() != null && now.isAfter(lot.getTimerExpiresAt())) {
+                    // Timer expired: Settle lot
+                    settleLot(auction, lot);
+                } else if (lot.getTimerExpiresAt() != null) {
+                    // Send lightweight countdown tick
+                    long secondsRemaining = Math.max(0, Duration.between(now, lot.getTimerExpiresAt()).getSeconds());
+                    broadcastTimerTick(auction.getLeague().getId(), (int) secondsRemaining);
+                }
+            }
+        }
+    }
+
+    private void settleLot(Auction auction, AuctionLot lot) {
+        UUID leagueId = auction.getLeague().getId();
+
+        if (lot.getWinningFranchise() != null) {
+            // Player SOLD!
+            lot.setStatus(LotStatus.SOLD);
+            auctionLotRepository.save(lot);
+
+            Franchise buyer = lot.getWinningFranchise();
+            buyer.setRemainingPurseCr(buyer.getRemainingPurseCr().subtract(lot.getCurrentBidCr()));
+            franchiseRepository.save(buyer);
+
+            // Record player purchase
+            PlayerPurchase purchase = PlayerPurchase.builder()
+                    .league(auction.getLeague())
+                    .franchise(buyer)
+                    .player(lot.getPlayer())
+                    .purchasePriceCr(lot.getCurrentBidCr())
+                    .build();
+            playerPurchaseRepository.save(purchase);
+
+            auction.setCurrentLotId(null);
+            auctionRepository.save(auction);
+
+            AuctionStateResponse state = buildAuctionStateResponse(auction);
+            String message = "SOLD! " + lot.getPlayer().getFullName() + " bought by " + buyer.getName() + " for ₹"
+                    + lot.getCurrentBidCr() + " Cr!";
+            broadcastAuctionUpdate(leagueId, "PLAYER_SOLD", message, state);
+            log.info(message);
+        } else {
+            // Player UNSOLD!
+            lot.setStatus(LotStatus.UNSOLD);
+            auctionLotRepository.save(lot);
+
+            auction.setCurrentLotId(null);
+            auctionRepository.save(auction);
+
+            AuctionStateResponse state = buildAuctionStateResponse(auction);
+            String message = lot.getPlayer().getFullName() + " went UNSOLD.";
+            broadcastAuctionUpdate(leagueId, "PLAYER_UNSOLD", message, state);
+            log.info(message);
+        }
+    }
+
+    private BigDecimal calculateMinimumIncrement(BigDecimal currentBid) {
+        if (currentBid.compareTo(new BigDecimal("2.00")) < 0) {
+            return new BigDecimal("0.10");
+        } else if (currentBid.compareTo(new BigDecimal("5.00")) < 0) {
+            return new BigDecimal("0.20");
+        } else {
+            return new BigDecimal("0.50");
+        }
+    }
+
+    private Auction getOrCreateAuction(UUID leagueId) {
+        return auctionRepository.findByLeagueId(leagueId).orElseGet(() -> {
+            League league = leagueRepository.findById(leagueId)
+                    .orElseThrow(() -> new ResourceNotFoundException("League not found"));
+
+            Auction newAuction = Auction.builder()
+                    .league(league)
+                    .status(AuctionStatus.NOT_STARTED)
+                    .timerSeconds(league.getAuctionTimerSeconds() != null ? league.getAuctionTimerSeconds() : 20)
+                    .build();
+            return auctionRepository.save(newAuction);
+        });
+    }
+
+    private AuctionStateResponse buildAuctionStateResponse(Auction auction) {
+        UUID leagueId = auction.getLeague().getId();
+        List<Franchise> franchises = franchiseRepository.findByLeagueIdOrderByCreatedAtAsc(leagueId);
+
+        List<FranchiseResponse> franchiseResponses = franchises.stream().map(f -> {
+            long totalPurchased = playerPurchaseRepository.countByFranchiseId(f.getId());
+            return FranchiseResponse.builder()
+                    .id(f.getId())
+                    .leagueId(leagueId)
+                    .userId(f.getUser().getId())
+                    .ownerName(f.getUser().getFullName())
+                    .ownerUsername(f.getUser().getUsername())
+                    .ownerAvatarUrl(f.getUser().getAvatarUrl())
+                    .name(f.getName())
+                    .shortCode(f.getShortCode())
+                    .logoUrl(f.getLogoUrl())
+                    .totalBudgetCr(f.getTotalBudgetCr())
+                    .remainingPurseCr(f.getRemainingPurseCr())
+                    .totalPlayersPurchased((int) totalPurchased)
+                    .build();
+        }).collect(Collectors.toList());
+
+        AuctionStateResponse.CurrentLotDTO currentLotDTO = null;
+        List<AuctionStateResponse.BidDTO> recentBids = new ArrayList<>();
+
+        if (auction.getCurrentLotId() != null) {
+            Optional<AuctionLot> lotOpt = auctionLotRepository.findById(auction.getCurrentLotId());
+            if (lotOpt.isPresent()) {
+                AuctionLot lot = lotOpt.get();
+                BigDecimal minIncrement = calculateMinimumIncrement(lot.getCurrentBidCr());
+                BigDecimal nextMinBid = lot.getWinningFranchise() != null ? lot.getCurrentBidCr().add(minIncrement)
+                        : lot.getStartingPriceCr();
+
+                currentLotDTO = AuctionStateResponse.CurrentLotDTO.builder()
+                        .lotId(lot.getId())
+                        .lotNumber(lot.getLotNumber())
+                        .player(toPlayerResponse(lot.getPlayer()))
+                        .startingPriceCr(lot.getStartingPriceCr())
+                        .currentBidCr(lot.getCurrentBidCr())
+                        .nextMinimumBidCr(nextMinBid)
+                        .winningFranchiseId(
+                                lot.getWinningFranchise() != null ? lot.getWinningFranchise().getId() : null)
+                        .winningFranchiseName(
+                                lot.getWinningFranchise() != null ? lot.getWinningFranchise().getName() : null)
+                        .winningFranchiseShortCode(
+                                lot.getWinningFranchise() != null ? lot.getWinningFranchise().getShortCode() : null)
+                        .winningOwnerName(
+                                lot.getWinningFranchise() != null ? lot.getWinningFranchise().getUser().getFullName()
+                                        : null)
+                        .status(lot.getStatus())
+                        .timerExpiresAt(lot.getTimerExpiresAt())
+                        .build();
+
+                List<AuctionBid> bids = auctionBidRepository.findByAuctionLotIdOrderByPlacedAtDesc(lot.getId());
+                recentBids = bids.stream().limit(10).map(b -> AuctionStateResponse.BidDTO.builder()
+                        .bidId(b.getId())
+                        .franchiseId(b.getFranchise().getId())
+                        .franchiseName(b.getFranchise().getName())
+                        .franchiseShortCode(b.getFranchise().getShortCode())
+                        .ownerName(b.getFranchise().getUser().getFullName())
+                        .amountCr(b.getBidAmountCr())
+                        .placedAt(b.getPlacedAt())
+                        .build()).collect(Collectors.toList());
+            }
+        }
+
+        int secondsRemaining = 0;
+        if (currentLotDTO != null && currentLotDTO.getTimerExpiresAt() != null) {
+            secondsRemaining = Math.max(0,
+                    (int) Duration.between(Instant.now(), currentLotDTO.getTimerExpiresAt()).getSeconds());
+        }
+
+        long totalLots = auctionLotRepository.countByAuctionId(auction.getId());
+        long soldLots = auctionLotRepository.countByAuctionIdAndStatus(auction.getId(), LotStatus.SOLD);
+        long unsoldLots = auctionLotRepository.countByAuctionIdAndStatus(auction.getId(), LotStatus.UNSOLD);
+
+        return AuctionStateResponse.builder()
+                .auctionId(auction.getId())
+                .leagueId(leagueId)
+                .status(auction.getStatus())
+                .timerSecondsRemaining(secondsRemaining)
+                .totalLots(totalLots)
+                .soldLots(soldLots)
+                .unsoldLots(unsoldLots)
+                .currentLot(currentLotDTO)
+                .recentBids(recentBids)
+                .franchises(franchiseResponses)
+                .build();
+    }
+
+    private void broadcastAuctionUpdate(UUID leagueId, String eventType, String message, AuctionStateResponse state) {
+        AuctionWebSocketMessage payload = AuctionWebSocketMessage.builder()
+                .eventType(eventType)
+                .message(message)
+                .state(state)
+                .timestamp(Instant.now())
+                .build();
+        messagingTemplate.convertAndSend("/topic/league/" + leagueId + "/auction", payload);
+    }
+
+    private void broadcastTimerTick(UUID leagueId, int secondsRemaining) {
+        Map<String, Object> tick = Map.of(
+                "eventType", "TIMER_TICK",
+                "secondsRemaining", secondsRemaining);
+        messagingTemplate.convertAndSend("/topic/league/" + leagueId + "/auction/tick", tick);
+    }
+
+    private PlayerResponse toPlayerResponse(Player p) {
+        return PlayerResponse.builder()
+                .id(p.getId())
+                .externalApiId(p.getExternalApiId())
+                .fullName(p.getFullName())
+                .imageUrl(p.getImageUrl())
+                .country(p.getCountry())
+                .battingStyle(p.getBattingStyle())
+                .bowlingStyle(p.getBowlingStyle())
+                .playerRole(p.getPlayerRole())
+                .iplTeam(p.getIplTeam())
+                .isOverseas(p.getIsOverseas())
+                .basePriceCr(p.getBasePriceCr())
+                .isActive(p.getIsActive())
+                .build();
+    }
+}

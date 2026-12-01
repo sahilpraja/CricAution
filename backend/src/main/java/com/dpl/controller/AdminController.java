@@ -1,0 +1,128 @@
+package com.dpl.controller;
+
+import com.dpl.dto.admin.*;
+import com.dpl.dto.auction.AuctionResponse;
+import com.dpl.dto.common.ApiResponse;
+import com.dpl.dto.player.PlayerCreateRequest;
+import com.dpl.dto.player.PlayerResponse;
+import com.dpl.dto.player.PlayerUpdateRequest;
+import com.dpl.dto.points.PlayerDailyPointResponse;
+import com.dpl.entity.FinalSeasonResult;
+import com.dpl.security.CustomUserDetails;
+import com.dpl.service.AdminService;
+import com.dpl.service.DailyPointsService;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.UUID;
+
+@RestController
+@RequestMapping("/api/admin")
+@PreAuthorize("hasRole('SUPER_ADMIN')")
+@RequiredArgsConstructor
+public class AdminController {
+
+    private final AdminService adminService;
+    private final DailyPointsService dailyPointsService;
+
+    @GetMapping("/overview")
+    public ResponseEntity<ApiResponse<AdminOverviewStatsResponse>> getOverviewStats() {
+        AdminOverviewStatsResponse response = adminService.getOverviewStats();
+        return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
+    @PostMapping("/players")
+    public ResponseEntity<ApiResponse<PlayerResponse>> addPlayer(@Valid @RequestBody PlayerCreateRequest request) {
+        PlayerResponse response = adminService.addPlayer(request);
+        return ResponseEntity.ok(ApiResponse.success("Player added successfully by Super Admin", response));
+    }
+
+    @PutMapping("/players/{playerId}")
+    public ResponseEntity<ApiResponse<PlayerResponse>> updatePlayer(
+            @PathVariable UUID playerId,
+            @RequestBody PlayerUpdateRequest request
+    ) {
+        PlayerResponse response = adminService.updatePlayer(playerId, request);
+        return ResponseEntity.ok(ApiResponse.success("Player updated successfully", response));
+    }
+
+    @DeleteMapping("/players/{playerId}")
+    public ResponseEntity<ApiResponse<String>> deletePlayer(@PathVariable UUID playerId) {
+        adminService.deletePlayer(playerId);
+        return ResponseEntity.ok(ApiResponse.success("Player deleted successfully by Super Admin"));
+    }
+
+    @PutMapping("/players/{playerId}/toggle-active")
+    public ResponseEntity<ApiResponse<PlayerResponse>> togglePlayerActive(@PathVariable UUID playerId) {
+        PlayerResponse response = adminService.togglePlayerActive(playerId);
+        return ResponseEntity.ok(ApiResponse.success("Player active status updated", response));
+    }
+
+    @PostMapping("/auctions")
+    public ResponseEntity<ApiResponse<AuctionResponse>> createAuction(@Valid @RequestBody CreateAuctionRequest request) {
+        AuctionResponse response = adminService.createAuction(request);
+        return ResponseEntity.ok(ApiResponse.success("Auction configured successfully by Super Admin", response));
+    }
+
+    @GetMapping("/auctions/{auctionId}")
+    public ResponseEntity<ApiResponse<AuctionResponse>> getAuction(@PathVariable UUID auctionId) {
+        AuctionResponse response = adminService.getAuction(auctionId);
+        return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
+    @PostMapping("/auctions/{auctionId}/select-players")
+    public ResponseEntity<ApiResponse<List<PlayerResponse>>> selectAuctionPlayers(
+            @PathVariable UUID auctionId,
+            @Valid @RequestBody SelectAuctionPlayersRequest request
+    ) {
+        List<PlayerResponse> response = adminService.selectAuctionPlayers(auctionId, request);
+        return ResponseEntity.ok(ApiResponse.success("Selected " + response.size() + " players for the auction pool", response));
+    }
+
+    @GetMapping("/auctions/{auctionId}/selected-players")
+    public ResponseEntity<ApiResponse<List<PlayerResponse>>> getAuctionSelectedPlayers(@PathVariable UUID auctionId) {
+        List<PlayerResponse> response = adminService.getAuctionSelectedPlayers(auctionId);
+        return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
+    @PutMapping("/auctions/{auctionId}/lock")
+    public ResponseEntity<ApiResponse<AuctionResponse>> lockAuction(
+            @PathVariable UUID auctionId,
+            @RequestParam boolean isLocked
+    ) {
+        AuctionResponse response = adminService.lockAuctionSelection(auctionId, isLocked);
+        return ResponseEntity.ok(ApiResponse.success("Auction selection lock status set to " + isLocked, response));
+    }
+
+    @PutMapping("/points/{dailyPointId}")
+    public ResponseEntity<ApiResponse<PlayerDailyPointResponse>> correctPoints(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable UUID dailyPointId,
+            @RequestParam BigDecimal newPoints,
+            @RequestParam(required = false) String reason
+    ) {
+        PlayerDailyPointResponse response = dailyPointsService.adminCorrectPoints(userDetails.getId(), dailyPointId, newPoints, reason);
+        return ResponseEntity.ok(ApiResponse.success("Super Admin corrected player points", response));
+    }
+
+    @GetMapping("/final-results/{leagueId}")
+    public ResponseEntity<ApiResponse<FinalSeasonResultResponse>> getFinalSeasonResults(@PathVariable UUID leagueId) {
+        FinalSeasonResultResponse response = adminService.getFinalSeasonResults(leagueId);
+        return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
+    @PutMapping("/final-results/{leagueId}")
+    public ResponseEntity<ApiResponse<FinalSeasonResultResponse>> updateFinalSeasonResults(
+            @PathVariable UUID leagueId,
+            @RequestBody UpdateFinalResultRequest request
+    ) {
+        FinalSeasonResultResponse response = adminService.updateFinalSeasonResults(leagueId, request);
+        return ResponseEntity.ok(ApiResponse.success("Final season results & treat status updated", response));
+    }
+}
