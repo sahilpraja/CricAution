@@ -41,7 +41,14 @@ public class SuperAdminInitializer implements ApplicationRunner {
             return;
         }
 
-        Optional<User> existingOpt = userRepository.findByUsername(adminUsername.trim());
+        String trimmedUsername = adminUsername.trim();
+        String effectiveEmail = (adminEmail != null && !adminEmail.isBlank())
+                ? adminEmail.trim()
+                : trimmedUsername + "@cricauction.local";
+
+        Optional<User> existingOpt = userRepository.findByUsername(trimmedUsername)
+                .or(() -> userRepository.findByEmail(effectiveEmail));
+
         if (existingOpt.isPresent()) {
             User existing = existingOpt.get();
             existing.setRole("ROLE_SUPER_ADMIN");
@@ -51,25 +58,28 @@ public class SuperAdminInitializer implements ApplicationRunner {
             if (adminEmail != null && !adminEmail.isBlank()) {
                 existing.setEmail(adminEmail.trim());
             }
+            if (adminPassword != null && !adminPassword.isBlank()) {
+                existing.setPasswordHash(passwordEncoder.encode(adminPassword));
+            }
             userRepository.save(existing);
-            log.info("Verified Super Admin account: {} (ROLE_SUPER_ADMIN)", adminUsername);
+            log.info("Verified Super Admin account: {} (ROLE_SUPER_ADMIN)", existing.getUsername());
             return;
         }
 
-        if (adminPassword == null || adminPassword.isBlank() || adminEmail == null || adminEmail.isBlank()) {
-            log.warn("Super Admin user '{}' does not exist and SUPER_ADMIN_PASSWORD/SUPER_ADMIN_EMAIL are unset; skipping auto-creation.", adminUsername);
+        if (adminPassword == null || adminPassword.isBlank()) {
+            log.warn("Super Admin user '{}' does not exist and SUPER_ADMIN_PASSWORD is unset; skipping auto-creation.", trimmedUsername);
             return;
         }
 
         User superAdmin = User.builder()
-                .username(adminUsername.trim())
-                .email(adminEmail.trim())
-                .fullName(adminFullName != null && !adminFullName.isBlank() ? adminFullName.trim() : adminUsername.trim())
+                .username(trimmedUsername)
+                .email(effectiveEmail)
+                .fullName(adminFullName != null && !adminFullName.isBlank() ? adminFullName.trim() : trimmedUsername)
                 .passwordHash(passwordEncoder.encode(adminPassword))
-                .avatarUrl("https://api.dicebear.com/7.x/bottts/svg?seed=" + adminUsername.trim())
+                .avatarUrl("https://api.dicebear.com/7.x/bottts/svg?seed=" + trimmedUsername)
                 .role("ROLE_SUPER_ADMIN")
                 .build();
         userRepository.save(superAdmin);
-        log.info("Created Super Admin user: {} (ROLE_SUPER_ADMIN)", adminUsername);
+        log.info("Created Super Admin user: {} (ROLE_SUPER_ADMIN)", trimmedUsername);
     }
 }
