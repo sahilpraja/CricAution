@@ -7,14 +7,15 @@ import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBr
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
 
-import java.util.Arrays;
-
 @Configuration
 @EnableWebSocketMessageBroker
 public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
-    @Value("${dpl.cors.allowed-origins:http://localhost:*,http://127.0.0.1:*,https://*.vercel.app}")
+    @Value("${dpl.cors.allowed-origins:}")
     private String allowedOrigins;
+
+    @Value("${CORS_ALLOWED_ORIGINS:}")
+    private String envAllowedOrigins;
 
     @Override
     public void configureMessageBroker(MessageBrokerRegistry config) {
@@ -26,9 +27,8 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     @Override
     public void registerStompEndpoints(StompEndpointRegistry registry) {
-        String[] patterns = Arrays.stream(allowedOrigins.split(","))
-                .map(s -> s.trim().replaceAll("/+$", ""))
-                .filter(s -> !s.isEmpty())
+        String[] patterns = CorsOriginsHelper
+                .resolvePatterns(allowedOrigins, envAllowedOrigins)
                 .toArray(String[]::new);
 
         // Register /ws endpoint for SockJS fallback and native WebSockets

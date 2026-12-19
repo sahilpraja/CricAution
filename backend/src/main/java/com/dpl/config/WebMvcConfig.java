@@ -5,19 +5,19 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
-import java.util.Arrays;
-
 @Configuration
 public class WebMvcConfig implements WebMvcConfigurer {
 
-    @Value("${dpl.cors.allowed-origins:http://localhost:*,http://127.0.0.1:*,https://*.vercel.app}")
+    @Value("${dpl.cors.allowed-origins:}")
     private String allowedOrigins;
+
+    @Value("${CORS_ALLOWED_ORIGINS:}")
+    private String envAllowedOrigins;
 
     @Override
     public void addCorsMappings(CorsRegistry registry) {
-        String[] patterns = Arrays.stream(allowedOrigins.split(","))
-                .map(s -> s.trim().replaceAll("/+$", ""))
-                .filter(s -> !s.isEmpty())
+        String[] patterns = CorsOriginsHelper
+                .resolvePatterns(allowedOrigins, envAllowedOrigins)
                 .toArray(String[]::new);
 
         registry.addMapping("/**")
