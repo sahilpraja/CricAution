@@ -62,18 +62,19 @@ const VideoTile = ({
         isSelf ? 'border-emerald-500/40' : 'border-slate-800'
       } ${isFullscreen ? 'min-h-[220px]' : 'aspect-video'} flex items-center justify-center group`}
     >
+      {/* Never use display:none on <video> so remote audio keeps playing when camera is off */}
       <video
         ref={videoRef}
         autoPlay
         playsInline
         muted={isSelf}
         className={`w-full h-full object-cover ${isSelf ? '-scale-x-100' : ''} ${
-          hasActiveVideoTrack ? 'block' : 'hidden'
+          hasActiveVideoTrack ? 'opacity-100' : 'opacity-0 pointer-events-none absolute inset-0'
         }`}
       />
 
       {!hasActiveVideoTrack && (
-        <div className="flex flex-col items-center justify-center space-y-2 p-3 text-center">
+        <div className="flex flex-col items-center justify-center space-y-2 p-3 text-center relative z-10">
           {avatarUrl ? (
             <img
               src={avatarUrl}
@@ -180,7 +181,7 @@ export const AuctionVideoPanel = ({ currentUser, videoCall }) => {
     }
   };
 
-  const remoteParticipants = participants.filter((p) => p.userId !== myUserId);
+  const remoteParticipants = participants.filter((p) => String(p.userId) !== String(myUserId));
 
   return (
     <div

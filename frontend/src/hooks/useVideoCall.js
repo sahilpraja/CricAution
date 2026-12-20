@@ -51,9 +51,11 @@ export const useVideoCall = (leagueId, currentUser) => {
   const [videoError, setVideoError] = useState(null);
 
   const stompClientRef = useRef(null);
+  const stompConnectedRef = useRef(false);
   const iceServersRef = useRef(DEFAULT_ICE_SERVERS);
   const localStreamRef = useRef(null);
   const peerConnectionsRef = useRef({}); // userId -> RTCPeerConnection
+  const remoteMediaStreamsRef = useRef({}); // userId -> MediaStream
   const pendingCandidatesRef = useRef({}); // userId -> RTCIceCandidateInit[]
   const makingOfferRef = useRef({}); // userId -> boolean
   const inCallRef = useRef(false);
@@ -61,7 +63,6 @@ export const useVideoCall = (leagueId, currentUser) => {
   const micEnabledRef = useRef(false);
   const qualityModeRef = useRef('720p');
   const statsIntervalRef = useRef(null);
-  const prevStatsRef = useRef({}); // userId -> { bytesSent, timestamp }
 
   useEffect(() => {
     inCallRef.current = inCall;
@@ -88,6 +89,25 @@ export const useVideoCall = (leagueId, currentUser) => {
           body: JSON.stringify(payload),
         });
       }
+    },
+    [leagueId]
+  );
+
+  const publishJoin = useCallback(
+    (cam, mic, quality) => {
+      const client = stompClientRef.current;
+      if (client && client.connected && leagueId) {
+        client.publish({
+          destination: `/app/video/${leagueId}/join`,
+          body: JSON.stringify({
+            cameraEnabled: cam,
+            micEnabled: mic,
+            qualityMode: quality,
+          }),
+        });
+        return true;
+      }
+      return false;
     },
     [leagueId]
   );
@@ -128,16 +148,12 @@ export const useVideoCall = (leagueId, currentUser) => {
         if (sender.track.kind === 'video') {
           params.encodings[0].maxBitrate = videoBitrate;
           params.encodings[0].maxFramerate = targetQuality === '480p' ? 20 : 24;
-          params.encodings[0].networkPriority = 'low';
-          params.encodings[0].priority = 'low';
         } else if (sender.track.kind === 'audio') {
           params.encodings[0].maxBitrate = 48_000;
-          params.encodings[0].networkPriority = 'high';
-          params.encodings[0].priority = 'high';
         }
         await sender.setParameters(params);
       } catch {
-        // Some browsers (e.g. older Safari) ignore certain RTCRtpEncodingParameters fields
+        // Ignore browser-specific RTCRtpEncodingParameters restrictions
       }
     }
   }, []);
@@ -150,16 +166,15 @@ export const useVideoCall = (leagueId, currentUser) => {
         pc.onicecandidate = null;
         pc.oniceconnectionstatechange = null;
         pc.onconnectionstatechange = null;
-        pc.onnegotiationneeded = null;
         pc.close();
       } catch {
         // ignore
       }
       delete peerConnectionsRef.current[targetUserId];
     }
+    delete remoteMediaStreamsRef.current[targetUserId];
     delete pendingCandidatesRef.current[targetUserId];
     delete makingOfferRef.current[targetUserId];
-    delete prevStatsRef.current[targetUserId];
 
     setRemoteStreams((prev) => {
       if (!prev[targetUserId]) return prev;
@@ -214,32 +229,48 @@ export const useVideoCall = (leagueId, currentUser) => {
       peerConnectionsRef.current[remoteUserId] = pc;
       setPeerQualities((prev) => ({ ...prev, [remoteUserId]: 'connecting' }));
 
-      // Attach any existing local tracks (audio + video)
-      if (localStreamRef.current) {
-        localStreamRef.current.getTracks().forEach((track) => {
-          pc.addTrack(track, localStreamRef.current);
-        });
+      const stream = localStreamRef.current;
+      const audioTrack = stream ? stream.getAudioTracks()[0] : null;
+      const videoTrack = stream ? stream.getVideoTracks()[0] : null;
+
+      // Always create sendrecv transceivers for both audio & video so replaceTrack()
+      // works seamlessly without renegotiation when toggling camera/mic ON later.
+      if (audioTrack) {
+        pc.addTrack(audioTrack, stream);
+      } else {
+        pc.addTransceiver('audio', { direction: 'sendrecv' });
       }
 
-      // Ensure transceivers exist to receive remote audio/video even if joining with mic/cam off
-      if (!localStreamRef.current || localStreamRef.current.getAudioTracks().length === 0) {
-        pc.addTransceiver('audio', { direction: 'recvonly' });
-      }
-      if (!localStreamRef.current || localStreamRef.current.getVideoTracks().length === 0) {
-        pc.addTransceiver('video', { direction: 'recvonly' });
+      if (videoTrack) {
+        pc.addTrack(videoTrack, stream);
+      } else {
+        pc.addTransceiver('video', { direction: 'sendrecv' });
       }
 
       pc.ontrack = (event) => {
-        const [stream] = event.streams;
-        if (stream) {
-          setRemoteStreams((prev) => ({ ...prev, [remoteUserId]: stream }));
-        } else {
-          setRemoteStreams((prev) => {
-            const existing = prev[remoteUserId] || new MediaStream();
-            existing.addTrack(event.track);
-            return { ...prev, [remoteUserId]: existing };
-          });
+        let remoteStream = remoteMediaStreamsRef.current[remoteUserId];
+        if (!remoteStream) {
+          remoteStream = new MediaStream();
+          remoteMediaStreamsRef.current[remoteUserId] = remoteStream;
         }
+
+        if (event.streams && event.streams[0]) {
+          event.streams[0].getTracks().forEach((t) => {
+            if (!remoteStream.getTracks().some((existing) => existing.id === t.id)) {
+              remoteStream.addTrack(t);
+            }
+          });
+        } else if (event.track) {
+          if (!remoteStream.getTracks().some((existing) => existing.id === event.track.id)) {
+            remoteStream.addTrack(event.track);
+          }
+        }
+
+        // Create a fresh MediaStream wrapper reference so React always triggers VideoTile update
+        setRemoteStreams((prev) => ({
+          ...prev,
+          [remoteUserId]: new MediaStream(remoteStream.getTracks()),
+        }));
       };
 
       pc.onicecandidate = (event) => {
@@ -256,7 +287,11 @@ export const useVideoCall = (leagueId, currentUser) => {
         const state = pc.iceConnectionState;
         if (state === 'connected' || state === 'completed') {
           setPeerQualities((prev) => ({ ...prev, [remoteUserId]: 'good' }));
-          applyAdaptiveBitrate(pc, qualityModeRef.current, Object.keys(peerConnectionsRef.current).length + 1);
+          applyAdaptiveBitrate(
+            pc,
+            qualityModeRef.current,
+            Object.keys(peerConnectionsRef.current).length + 1
+          );
         } else if (state === 'checking') {
           setPeerQualities((prev) => ({ ...prev, [remoteUserId]: 'connecting' }));
         } else if (state === 'disconnected') {
@@ -277,25 +312,6 @@ export const useVideoCall = (leagueId, currentUser) => {
         }
       };
 
-      pc.onnegotiationneeded = async () => {
-        if (!inCallRef.current) return;
-        try {
-          makingOfferRef.current[remoteUserId] = true;
-          const offer = await pc.createOffer();
-          if (pc.signalingState !== 'stable') return;
-          await pc.setLocalDescription(offer);
-          sendSignal({
-            type: 'OFFER',
-            targetUserId: remoteUserId,
-            sdp: { type: pc.localDescription.type, sdp: pc.localDescription.sdp },
-          });
-        } catch (err) {
-          console.warn('Negotiation error:', err);
-        } finally {
-          makingOfferRef.current[remoteUserId] = false;
-        }
-      };
-
       return pc;
     },
     [applyAdaptiveBitrate, sendSignal]
@@ -304,7 +320,12 @@ export const useVideoCall = (leagueId, currentUser) => {
   const handleIncomingSignal = useCallback(
     async (signal) => {
       if (!inCallRef.current || !myUserId) return;
-      if (signal.targetUserId !== myUserId || signal.fromUserId === myUserId) return;
+      if (
+        String(signal.targetUserId) !== String(myUserId) ||
+        String(signal.fromUserId) === String(myUserId)
+      ) {
+        return;
+      }
 
       const remoteUserId = signal.fromUserId;
       const pc = getOrCreatePeerConnection(remoteUserId);
@@ -314,8 +335,11 @@ export const useVideoCall = (leagueId, currentUser) => {
         if (signal.type === 'OFFER' && signal.sdp) {
           const offerCollision =
             makingOfferRef.current[remoteUserId] || pc.signalingState !== 'stable';
-          if (offerCollision && !polite) {
-            return;
+          if (offerCollision) {
+            if (!polite) {
+              return;
+            }
+            await pc.setLocalDescription({ type: 'rollback' });
           }
 
           await pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
@@ -362,20 +386,19 @@ export const useVideoCall = (leagueId, currentUser) => {
     async (roster) => {
       if (!inCallRef.current || !myUserId) return;
 
-      const remoteMembers = roster.filter((p) => p.userId !== myUserId);
+      const remoteMembers = roster.filter((p) => String(p.userId) !== String(myUserId));
       const activeIds = new Set(remoteMembers.map((p) => p.userId));
 
-      // Remove peers who left
       Object.keys(peerConnectionsRef.current).forEach((pid) => {
         if (!activeIds.has(pid)) {
           closePeerConnection(pid);
         }
       });
 
-      // Establish connections with active peers; deterministic initiator avoids glare
       for (const peer of remoteMembers) {
         const alreadyExists = !!peerConnectionsRef.current[peer.userId];
         const pc = getOrCreatePeerConnection(peer.userId);
+        // Deterministic initiator: smaller UUID always creates and sends the initial offer
         if (!alreadyExists && String(myUserId) < String(peer.userId)) {
           try {
             makingOfferRef.current[peer.userId] = true;
@@ -397,7 +420,7 @@ export const useVideoCall = (leagueId, currentUser) => {
     [closePeerConnection, getOrCreatePeerConnection, myUserId, sendSignal]
   );
 
-  // Load initial ICE config + connect dedicated STOMP client for video presence/signaling
+  // Connect dedicated STOMP client for video presence/signaling
   useEffect(() => {
     if (!leagueId || !myUserId) return;
 
@@ -431,14 +454,20 @@ export const useVideoCall = (leagueId, currentUser) => {
       heartbeatIncoming: 4000,
       heartbeatOutgoing: 4000,
       onConnect: () => {
+        stompConnectedRef.current = true;
+
         client.subscribe(`/topic/league/${leagueId}/video/presence`, (msg) => {
           try {
             const payload = JSON.parse(msg.body);
             if (!payload) return;
 
-            if (payload.eventType === 'ROOM_FULL' && payload.actorUserId === myUserId) {
+            if (
+              payload.eventType === 'ROOM_FULL' &&
+              String(payload.actorUserId) === String(myUserId)
+            ) {
               setVideoError(payload.message || 'Video room is full (max 5 participants).');
               setInCall(false);
+              inCallRef.current = false;
               setJoining(false);
               cleanupAllMediaAndPeers();
               return;
@@ -466,17 +495,17 @@ export const useVideoCall = (leagueId, currentUser) => {
           }
         });
 
-        // Re-join room automatically on STOMP reconnection if user was in call
+        // If user clicked Join before STOMP finished connecting, or reconnected, join now
         if (inCallRef.current) {
-          client.publish({
-            destination: `/app/video/${leagueId}/join`,
-            body: JSON.stringify({
-              cameraEnabled: cameraEnabledRef.current,
-              micEnabled: micEnabledRef.current,
-              qualityMode: qualityModeRef.current,
-            }),
-          });
+          publishJoin(
+            cameraEnabledRef.current,
+            micEnabledRef.current,
+            qualityModeRef.current
+          );
         }
+      },
+      onDisconnect: () => {
+        stompConnectedRef.current = false;
       },
     });
 
@@ -485,6 +514,7 @@ export const useVideoCall = (leagueId, currentUser) => {
 
     return () => {
       cancelled = true;
+      stompConnectedRef.current = false;
       if (inCallRef.current && client.connected) {
         client.publish({ destination: `/app/video/${leagueId}/leave`, body: '{}' });
       }
@@ -492,7 +522,14 @@ export const useVideoCall = (leagueId, currentUser) => {
       client.deactivate();
       stompClientRef.current = null;
     };
-  }, [leagueId, myUserId, cleanupAllMediaAndPeers, handleIncomingSignal, syncPeerConnectionsWithRoster]);
+  }, [
+    leagueId,
+    myUserId,
+    cleanupAllMediaAndPeers,
+    handleIncomingSignal,
+    publishJoin,
+    syncPeerConnectionsWithRoster,
+  ]);
 
   const downshiftTo480p = useCallback(async () => {
     if (qualityModeRef.current === '480p') return;
@@ -506,7 +543,7 @@ export const useVideoCall = (leagueId, currentUser) => {
         try {
           await videoTrack.applyConstraints(VIDEO_CONSTRAINTS['480p']);
         } catch {
-          // ignore if browser rejects constraint change
+          // ignore
         }
       }
     }
@@ -544,7 +581,11 @@ export const useVideoCall = (leagueId, currentUser) => {
           let packetsSent = 0;
 
           stats.forEach((report) => {
-            if (report.type === 'candidate-pair' && report.state === 'succeeded' && report.currentRoundTripTime) {
+            if (
+              report.type === 'candidate-pair' &&
+              report.state === 'succeeded' &&
+              report.currentRoundTripTime
+            ) {
               rttMs = report.currentRoundTripTime * 1000;
             }
             if (report.type === 'remote-inbound-rtp' && report.kind === 'video') {
@@ -561,11 +602,11 @@ export const useVideoCall = (leagueId, currentUser) => {
             shouldDownshift = true;
           } else if (rttMs > 180 || lossRatio > 0.03) {
             nextQualities[peerId] = 'fair';
-          } else {
+          } else if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
             nextQualities[peerId] = 'good';
           }
         } catch {
-          nextQualities[peerId] = 'good';
+          // keep current quality
         }
       }
 
@@ -602,7 +643,6 @@ export const useVideoCall = (leagueId, currentUser) => {
       return await navigator.mediaDevices.getUserMedia(constraints);
     } catch (err) {
       if (wantCamera && wantMic) {
-        // Fallback: try audio-only if camera fails or is unavailable
         try {
           const audioOnly = await navigator.mediaDevices.getUserMedia({
             audio: constraints.audio,
@@ -625,7 +665,6 @@ export const useVideoCall = (leagueId, currentUser) => {
       setJoining(true);
 
       try {
-        // Refresh ICE config before joining
         try {
           const iceRes = await videoAPI.getIceConfig(leagueId);
           if (iceRes?.success && iceRes.data?.iceServers?.length > 0) {
@@ -650,18 +689,7 @@ export const useVideoCall = (leagueId, currentUser) => {
         micEnabledRef.current = actualMic;
         qualityModeRef.current = '720p';
 
-        const client = stompClientRef.current;
-        if (client && client.connected) {
-          client.publish({
-            destination: `/app/video/${leagueId}/join`,
-            body: JSON.stringify({
-              cameraEnabled: actualCam,
-              micEnabled: actualMic,
-              qualityMode: '720p',
-            }),
-          });
-        }
-
+        publishJoin(actualCam, actualMic, '720p');
         startStatsMonitor();
       } catch (err) {
         setVideoError(err?.message || 'Unable to access camera or microphone.');
@@ -671,7 +699,7 @@ export const useVideoCall = (leagueId, currentUser) => {
         setJoining(false);
       }
     },
-    [acquireTracks, leagueId, myUserId, startStatsMonitor]
+    [acquireTracks, leagueId, myUserId, publishJoin, startStatsMonitor]
   );
 
   const leaveCall = useCallback(() => {
@@ -690,21 +718,26 @@ export const useVideoCall = (leagueId, currentUser) => {
   }, [cleanupAllMediaAndPeers, leagueId]);
 
   const attachTrackToPeers = useCallback(
-    async (track, stream) => {
-      for (const [peerId, pc] of Object.entries(peerConnectionsRef.current)) {
-        const sender = pc.getSenders().find((s) => s.track?.kind === track.kind)
-          || pc.getTransceivers().find((t) => t.receiver?.track?.kind === track.kind)?.sender;
+    async (track) => {
+      for (const pc of Object.values(peerConnectionsRef.current)) {
+        const transceiver = pc
+          .getTransceivers()
+          .find(
+            (t) =>
+              t.receiver?.track?.kind === track.kind ||
+              t.sender?.track?.kind === track.kind
+          );
 
-        if (sender) {
-          await sender.replaceTrack(track);
-          const trans = pc.getTransceivers().find((t) => t.sender === sender);
-          if (trans && trans.direction === 'recvonly') {
-            trans.direction = 'sendrecv';
-          }
+        if (transceiver?.sender) {
+          await transceiver.sender.replaceTrack(track);
         } else {
-          pc.addTrack(track, stream);
+          pc.addTrack(track, localStreamRef.current);
         }
-        await applyAdaptiveBitrate(pc, qualityModeRef.current, Object.keys(peerConnectionsRef.current).length + 1);
+        await applyAdaptiveBitrate(
+          pc,
+          qualityModeRef.current,
+          Object.keys(peerConnectionsRef.current).length + 1
+        );
       }
     },
     [applyAdaptiveBitrate]
@@ -742,7 +775,7 @@ export const useVideoCall = (leagueId, currentUser) => {
       stream.addTrack(newTrack);
       localStreamRef.current = stream;
       setLocalStream(new MediaStream(stream.getTracks()));
-      await attachTrackToPeers(newTrack, stream);
+      await attachTrackToPeers(newTrack);
       setCameraEnabled(true);
       cameraEnabledRef.current = true;
       publishMediaState(true, micEnabledRef.current, qualityModeRef.current);
@@ -779,7 +812,7 @@ export const useVideoCall = (leagueId, currentUser) => {
       stream.addTrack(newTrack);
       localStreamRef.current = stream;
       setLocalStream(new MediaStream(stream.getTracks()));
-      await attachTrackToPeers(newTrack, stream);
+      await attachTrackToPeers(newTrack);
       setMicEnabled(true);
       micEnabledRef.current = true;
       publishMediaState(cameraEnabledRef.current, true, qualityModeRef.current);
