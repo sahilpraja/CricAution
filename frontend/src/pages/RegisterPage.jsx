@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { healthAPI } from '../api/client';
 import { BrandMark } from '../components/BrandLogo';
 import { ArrowRight, AlertCircle, User, Mail, Lock, Sparkles } from 'lucide-react';
 
@@ -13,10 +14,16 @@ export const RegisterPage = () => {
     avatarUrl: 'https://api.dicebear.com/7.x/bottts/svg?seed=Friend1',
   });
   const [loading, setLoading] = useState(false);
+  const [wakingServer, setWakingServer] = useState(false);
   const [error, setError] = useState(null);
 
   const { register } = useAuth();
   const navigate = useNavigate();
+
+  // Proactively wake up backend (Render free tier cold start)
+  useEffect(() => {
+    healthAPI.check().catch(() => {});
+  }, []);
 
   const avatarSeeds = ['Thunder', 'Strike', 'Warrior', 'Champion', 'Blaster', 'Falcon'];
 
@@ -38,14 +45,21 @@ export const RegisterPage = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setLoading(true);
+    setWakingServer(false);
     setError(null);
+    const wakeTimer = setTimeout(() => setWakingServer(true), 5000);
     try {
       await register(formData);
       navigate('/dashboard', { replace: true });
     } catch (err) {
-      const msg = err.response?.data?.message || err.message || 'Registration failed';
+      const msg =
+        err.code === 'ECONNABORTED'
+          ? 'Server is still waking up. Please wait a few seconds and try again.'
+          : err.response?.data?.message || err.message || 'Registration failed';
       setError(msg);
     } finally {
+      clearTimeout(wakeTimer);
+      setWakingServer(false);
       setLoading(false);
     }
   };
@@ -193,6 +207,11 @@ export const RegisterPage = () => {
                 </>
               )}
             </button>
+            {loading && wakingServer && (
+              <p className="text-[11px] text-amber-300 text-center animate-pulse">
+                Waking up server (first request can take up to 1–2 minutes)...
+              </p>
+            )}
           </form>
         </div>
 

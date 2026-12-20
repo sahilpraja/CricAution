@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { healthAPI } from '../api/client';
 import { BrandMark } from '../components/BrandLogo';
 import { ArrowRight, AlertCircle, Lock, Mail } from 'lucide-react';
 
@@ -10,12 +11,18 @@ export const LoginPage = () => {
     password: '',
   });
   const [loading, setLoading] = useState(false);
+  const [wakingServer, setWakingServer] = useState(false);
   const [error, setError] = useState(null);
 
   const { login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const from = location.state?.from?.pathname || '/dashboard';
+
+  // Proactively wake up backend (Render free tier cold start)
+  useEffect(() => {
+    healthAPI.check().catch(() => {});
+  }, []);
 
   const handleChange = (e) => {
     setFormData((prev) => ({
@@ -28,14 +35,21 @@ export const LoginPage = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setLoading(true);
+    setWakingServer(false);
     setError(null);
+    const wakeTimer = setTimeout(() => setWakingServer(true), 5000);
     try {
       await login(formData);
       navigate(from, { replace: true });
     } catch (err) {
-      const msg = err.response?.data?.message || err.message || 'Login failed';
+      const msg =
+        err.code === 'ECONNABORTED'
+          ? 'Server is still waking up. Please wait a few seconds and try again.'
+          : err.response?.data?.message || err.message || 'Login failed';
       setError(msg);
     } finally {
+      clearTimeout(wakeTimer);
+      setWakingServer(false);
       setLoading(false);
     }
   };
@@ -116,6 +130,11 @@ export const LoginPage = () => {
                 </>
               )}
             </button>
+            {loading && wakingServer && (
+              <p className="text-[11px] text-amber-300 text-center animate-pulse">
+                Waking up server (first request can take up to 1–2 minutes)...
+              </p>
+            )}
           </form>
 
 

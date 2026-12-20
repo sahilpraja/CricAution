@@ -15,6 +15,7 @@ public interface AuctionService {
     AuctionStateResponse nominatePlayer(UUID leagueId, NominatePlayerRequest request, UUID userId);
     AuctionStateResponse nominateNextAvailablePlayer(UUID leagueId, UUID userId);
     AuctionStateResponse placeBid(UUID leagueId, PlaceBidRequest request, UUID userId);
+    AuctionStateResponse optOutLot(UUID leagueId, UUID lotId, UUID userId);
     AuctionStateResponse reAuctionLot(UUID leagueId, UUID lotId, UUID userId);
     List<AuctionHistoryItemResponse> getAuctionHistory(UUID leagueId);
     void deleteAuction(UUID leagueId, UUID userId);

@@ -7,7 +7,7 @@ export const apiClient = axios.create({
   headers: {
     'Content-Type': 'application/json',
   },
-  timeout: 60000,
+  timeout: 180000, // Allow Render Free Tier cold-start wake-up (~60-150s)
 });
 
 apiClient.interceptors.request.use((config) => {
@@ -20,7 +20,20 @@ apiClient.interceptors.request.use((config) => {
 
 apiClient.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error) => {
+    const config = error.config;
+    // Retry once on cold-start timeout or transient network failure for auth endpoints
+    if (
+      config &&
+      !config._retried &&
+      (error.code === 'ECONNABORTED' || (!error.response && error.message === 'Network Error')) &&
+      (config.url?.includes('/auth/login') || config.url?.includes('/auth/register') || config.method === 'get')
+    ) {
+      config._retried = true;
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      return apiClient(config);
+    }
+
     if (error.response && error.response.status === 401) {
       localStorage.removeItem('cricauction_auth_token');
       localStorage.removeItem('cricauction_auth_user');
@@ -153,6 +166,10 @@ export const auctionAPI = {
   },
   deleteAuction: async (leagueId) => {
     const res = await apiClient.delete(`/auctions/${leagueId}`);
+    return res.data;
+  },
+  optOut: async (leagueId, lotId) => {
+    const res = await apiClient.post(`/auctions/${leagueId}/lots/${lotId}/opt-out`);
     return res.data;
   },
 };

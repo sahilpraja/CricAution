@@ -26,6 +26,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -45,6 +46,10 @@ public class AuctionServiceImpl implements AuctionService {
     private final SimpMessagingTemplate messagingTemplate;
 
     private static final Object AUCTION_LOCK = new Object();
+    private static final int MAX_ACTIVE_BIDDERS = 2;
+
+    private final Map<UUID, LinkedHashSet<UUID>> activeBiddersByLot = new ConcurrentHashMap<>();
+    private final Map<UUID, Set<UUID>> optedOutByLot = new ConcurrentHashMap<>();
 
     @Override
     @Transactional
@@ -202,6 +207,19 @@ public class AuctionServiceImpl implements AuctionService {
                 throw new BadRequestException("Your franchise already holds the highest bid!");
             }
 
+            // Validation: Cannot bid after opting out of this lot
+            Set<UUID> optedOut = optedOutByLot.getOrDefault(lot.getId(), Collections.emptySet());
+            if (optedOut.contains(franchise.getId())) {
+                throw new BadRequestException("You have opted out of bidding for this player.");
+            }
+
+            // Validation: Only MAX_ACTIVE_BIDDERS (2) franchises can actively bid at a time
+            LinkedHashSet<UUID> activeBidders = activeBiddersByLot.getOrDefault(lot.getId(), new LinkedHashSet<>());
+            if (!activeBidders.contains(franchise.getId()) && activeBidders.size() >= MAX_ACTIVE_BIDDERS) {
+                throw new BadRequestException(
+                        "Only 2 franchises can bid at a time! Wait for one of the active bidders to drop out.");
+            }
+
             // Squad limit check: max 25 players
             long squadCount = playerPurchaseRepository.countByFranchiseId(franchise.getId());
             if (squadCount >= 25) {
@@ -245,7 +263,9 @@ public class AuctionServiceImpl implements AuctionService {
                 }
             }
 
-            // Valid bid: Update lot and reset timer to 20 seconds
+            // Valid bid: Register franchise in active bidders (max 2), update lot, and reset timer
+            activeBiddersByLot.computeIfAbsent(lot.getId(), k -> new LinkedHashSet<>()).add(franchise.getId());
+
             lot.setCurrentBidCr(bidAmount);
             lot.setWinningFranchise(franchise);
             lot.setTimerExpiresAt(Instant.now().plusSeconds(auction.getTimerSeconds()));
@@ -270,6 +290,48 @@ public class AuctionServiceImpl implements AuctionService {
 
     @Override
     @Transactional
+    public AuctionStateResponse optOutLot(UUID leagueId, UUID lotId, UUID userId) {
+        synchronized (AUCTION_LOCK) {
+            Auction auction = getOrCreateAuction(leagueId);
+
+            if (auction.getStatus() != AuctionStatus.IN_PROGRESS) {
+                throw new BadRequestException("Auction is not currently in progress");
+            }
+
+            if (auction.getCurrentLotId() == null || !auction.getCurrentLotId().equals(lotId)) {
+                throw new BadRequestException("This player lot is not currently on the auction block");
+            }
+
+            AuctionLot lot = auctionLotRepository.findById(lotId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Auction lot not found"));
+
+            if (lot.getStatus() != LotStatus.IN_AUCTION) {
+                throw new BadRequestException("This player lot is no longer open for bidding");
+            }
+
+            Franchise franchise = franchiseRepository.findByLeagueIdAndUserId(leagueId, userId)
+                    .orElseThrow(() -> new BadRequestException("You do not own a franchise in this league"));
+
+            if (lot.getWinningFranchise() != null && lot.getWinningFranchise().getId().equals(franchise.getId())) {
+                throw new BadRequestException("You hold the highest bid and cannot drop out unless outbid.");
+            }
+
+            optedOutByLot.computeIfAbsent(lotId, k -> ConcurrentHashMap.newKeySet()).add(franchise.getId());
+            LinkedHashSet<UUID> activeBidders = activeBiddersByLot.get(lotId);
+            boolean freedSlot = activeBidders != null && activeBidders.remove(franchise.getId());
+
+            AuctionStateResponse state = buildAuctionStateResponse(auction);
+            String message = freedSlot
+                    ? franchise.getName() + " (" + franchise.getShortCode()
+                            + ") dropped out. A bidding slot is now open!"
+                    : franchise.getName() + " (" + franchise.getShortCode() + ") opted out of this player.";
+            broadcastAuctionUpdate(leagueId, "BIDDER_OPTED_OUT", message, state);
+            return state;
+        }
+    }
+
+    @Override
+    @Transactional
     public AuctionStateResponse reAuctionLot(UUID leagueId, UUID lotId, UUID userId) {
         synchronized (AUCTION_LOCK) {
             Auction auction = getOrCreateAuction(leagueId);
@@ -279,6 +341,9 @@ public class AuctionServiceImpl implements AuctionService {
             if (lot.getStatus() != LotStatus.UNSOLD) {
                 throw new BadRequestException("Only unsold player lots can be re-auctioned!");
             }
+
+            activeBiddersByLot.remove(lot.getId());
+            optedOutByLot.remove(lot.getId());
 
             lot.setStatus(LotStatus.IN_AUCTION);
             lot.setCurrentBidCr(lot.getStartingPriceCr());
@@ -358,6 +423,8 @@ public class AuctionServiceImpl implements AuctionService {
 
     private void settleLot(Auction auction, AuctionLot lot) {
         UUID leagueId = auction.getLeague().getId();
+        activeBiddersByLot.remove(lot.getId());
+        optedOutByLot.remove(lot.getId());
 
         if (lot.getWinningFranchise() != null) {
             // Player SOLD!
@@ -475,6 +542,11 @@ public class AuctionServiceImpl implements AuctionService {
                                         : null)
                         .status(lot.getStatus())
                         .timerExpiresAt(lot.getTimerExpiresAt())
+                        .activeBidderFranchiseIds(
+                                new ArrayList<>(activeBiddersByLot.getOrDefault(lot.getId(), new LinkedHashSet<>())))
+                        .optedOutFranchiseIds(
+                                new ArrayList<>(optedOutByLot.getOrDefault(lot.getId(), Collections.emptySet())))
+                        .maxActiveBidders(MAX_ACTIVE_BIDDERS)
                         .build();
 
                 List<AuctionBid> bids = auctionBidRepository.findByAuctionLotIdOrderByPlacedAtDesc(lot.getId());

@@ -46,6 +46,7 @@ export const LiveAuctionPage = () => {
   const [mobileSection, setMobileSection] = useState('auction'); // 'auction' | 'purses' | 'feed'
   const [loading, setLoading] = useState(true);
   const [bidding, setBidding] = useState(false);
+  const [optingOut, setOptingOut] = useState(false);
   const [customBidAmount, setCustomBidAmount] = useState('');
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [actionMessage, setActionMessage] = useState(null);
@@ -306,9 +307,33 @@ export const LiveAuctionPage = () => {
     }
   };
 
+  const handleOptOut = async () => {
+    if (!auctionState?.currentLot?.lotId) return;
+    setOptingOut(true);
+    setErrorMessage(null);
+    try {
+      const res = await auctionAPI.optOut(leagueId, auctionState.currentLot.lotId);
+      if (res.success) {
+        setAuctionState(res.data);
+      }
+    } catch (err) {
+      setErrorMessage(err.response?.data?.message || err.message);
+    } finally {
+      setOptingOut(false);
+    }
+  };
+
   const currentLot = auctionState?.currentLot;
-  const myFranchise = auctionState?.franchises?.find((f) => f.userId === user?.id);
+  const myFranchise = auctionState?.franchises?.find((f) => f.userId === currentUserId);
   const nextMinBid = currentLot?.nextMinimumBidCr || (currentLot?.currentBidCr ? currentLot.currentBidCr + 0.20 : 2.00);
+  const activeBidderIds = currentLot?.activeBidderFranchiseIds || [];
+  const optedOutIds = currentLot?.optedOutFranchiseIds || [];
+  const maxActiveBidders = currentLot?.maxActiveBidders || 2;
+  const isMyFranchiseLeading = Boolean(myFranchise && currentLot?.winningFranchiseId === myFranchise.id);
+  const isMyFranchiseOptedOut = Boolean(myFranchise && optedOutIds.includes(myFranchise.id));
+  const isMyFranchiseActiveBidder = Boolean(myFranchise && activeBidderIds.includes(myFranchise.id));
+  const isBidderSlotsFull = activeBidderIds.length >= maxActiveBidders;
+  const isBidBlockedByRule = isMyFranchiseLeading || isMyFranchiseOptedOut || (isBidderSlotsFull && !isMyFranchiseActiveBidder);
 
   const getRoleBadge = (role) => {
     switch (role) {
@@ -462,32 +487,46 @@ export const LiveAuctionPage = () => {
             <div className="space-y-2.5">
               {auctionState?.franchises?.map((f) => {
                 const isLeading = currentLot?.winningFranchiseId === f.id;
-                const isMyTeam = f.userId === user?.id;
+                const isActiveBidder = activeBidderIds.includes(f.id);
+                const isOptedOut = optedOutIds.includes(f.id);
+                const isMyTeam = f.userId === currentUserId;
 
                 return (
                   <div
                     key={f.id}
-                    className={`p-3 rounded-xl border transition ${isLeading ? 'bg-amber-950/30 border-amber-500/60 shadow-lg shadow-amber-500/10' : isMyTeam ? 'bg-purple-950/20 border-purple-700/50' : 'bg-slate-900/60 border-slate-800'}`}
+                    className={`p-3 rounded-xl border transition ${isLeading ? 'bg-amber-950/30 border-amber-500/60 shadow-lg shadow-amber-500/10' : isOptedOut ? 'bg-slate-950/50 border-slate-800/60 opacity-65' : isActiveBidder ? 'bg-emerald-950/25 border-emerald-600/50' : isMyTeam ? 'bg-purple-950/20 border-purple-700/50' : 'bg-slate-900/60 border-slate-800'}`}
                   >
-                    <div className="flex items-center justify-between mb-1.5">
-                      <div className="flex items-center space-x-2">
-                        <span className="font-mono text-xs font-black px-1.5 py-0.5 rounded bg-black/40 text-amber-400 border border-amber-500/20">
+                    <div className="flex items-center justify-between mb-1.5 gap-1">
+                      <div className="flex items-center space-x-2 min-w-0">
+                        <span className="font-mono text-xs font-black px-1.5 py-0.5 rounded bg-black/40 text-amber-400 border border-amber-500/20 shrink-0">
                           {f.shortCode}
                         </span>
                         <span className="font-bold text-xs text-white truncate max-w-[110px]">
                           {f.name}
                         </span>
                       </div>
-                      {isLeading && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500 text-black font-black uppercase tracking-wider animate-pulse">
-                          Leader
-                        </span>
-                      )}
-                      {isMyTeam && !isLeading && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-900/60 text-purple-300 font-bold uppercase">
-                          You
-                        </span>
-                      )}
+                      <div className="flex items-center gap-1 shrink-0">
+                        {isLeading && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500 text-black font-black uppercase tracking-wider animate-pulse">
+                            Leader
+                          </span>
+                        )}
+                        {!isLeading && isActiveBidder && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold uppercase">
+                            Bidding
+                          </span>
+                        )}
+                        {isOptedOut && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-950/80 text-rose-300 border border-rose-800/60 font-bold uppercase">
+                            Out
+                          </span>
+                        )}
+                        {isMyTeam && !isLeading && !isActiveBidder && !isOptedOut && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-900/60 text-purple-300 font-bold uppercase">
+                            You
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-800/80">
@@ -532,8 +571,14 @@ export const LiveAuctionPage = () => {
                     </span>
                   </div>
 
-                  {/* 20-Second Live Timer */}
+                  {/* Active Bidders Indicator & Live Timer */}
                   <div className="flex items-center space-x-2">
+                    <div
+                      className={`px-2.5 py-1 rounded-full border text-[11px] font-bold flex items-center gap-1 ${isBidderSlotsFull ? 'bg-amber-950/70 border-amber-600/60 text-amber-300' : 'bg-emerald-950/60 border-emerald-700/60 text-emerald-300'}`}
+                      title="Maximum 2 franchises can actively bid on a player at a time"
+                    >
+                      <span>Active: {activeBidderIds.length}/{maxActiveBidders}</span>
+                    </div>
                     <div className={`flex items-center space-x-2 px-4 py-1.5 rounded-2xl border font-mono font-black text-xl shadow-lg transition-all ${secondsRemaining <= 5 ? 'bg-rose-950/90 border-rose-500 text-rose-300 scale-110 shadow-rose-500/30' : 'bg-slate-900/90 border-slate-700 text-amber-400'}`}>
                       <Clock className="w-5 h-5 text-amber-400" />
                       <span>{secondsRemaining}s</span>
@@ -597,7 +642,7 @@ export const LiveAuctionPage = () => {
                   <div className="grid grid-cols-3 gap-2">
                     <button
                       onClick={() => handlePlaceBid(nextMinBid)}
-                      disabled={bidding || currentLot.winningFranchiseId === myFranchise?.id}
+                      disabled={bidding || isBidBlockedByRule}
                       className="py-3 px-1.5 sm:px-2 min-h-[44px] rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-black font-extrabold text-xs sm:text-sm shadow-lg shadow-amber-500/20 transition disabled:opacity-40"
                     >
                       ₹{nextMinBid.toFixed(2)} Cr
@@ -605,7 +650,7 @@ export const LiveAuctionPage = () => {
 
                     <button
                       onClick={() => handlePlaceBid(nextMinBid + 0.20)}
-                      disabled={bidding || currentLot.winningFranchiseId === myFranchise?.id}
+                      disabled={bidding || isBidBlockedByRule}
                       className="py-3 px-1.5 sm:px-2 min-h-[44px] rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs shadow-md shadow-purple-600/30 transition disabled:opacity-40"
                     >
                       ₹{(nextMinBid + 0.20).toFixed(2)} Cr
@@ -613,7 +658,7 @@ export const LiveAuctionPage = () => {
 
                     <button
                       onClick={() => handlePlaceBid(nextMinBid + 0.50)}
-                      disabled={bidding || currentLot.winningFranchiseId === myFranchise?.id}
+                      disabled={bidding || isBidBlockedByRule}
                       className="py-3 px-1.5 sm:px-2 min-h-[44px] rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs border border-slate-700 transition disabled:opacity-40"
                     >
                       ₹{(nextMinBid + 0.50).toFixed(2)} Cr
@@ -630,24 +675,67 @@ export const LiveAuctionPage = () => {
                         min={nextMinBid}
                         value={customBidAmount}
                         onChange={(e) => setCustomBidAmount(e.target.value)}
+                        disabled={isBidBlockedByRule}
                         placeholder={`Custom bid (min ₹${nextMinBid.toFixed(2)} Cr)`}
-                        className="w-full pl-8 pr-12 py-2 bg-slate-900/90 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-amber-500 transition"
+                        className="w-full pl-8 pr-12 py-2 bg-slate-900/90 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-amber-500 transition disabled:opacity-50"
                       />
                       <span className="absolute right-3.5 top-2.5 text-xs font-mono text-slate-500">Cr</span>
                     </div>
                     <button
                       type="submit"
-                      disabled={!customBidAmount || bidding || currentLot.winningFranchiseId === myFranchise?.id}
+                      disabled={!customBidAmount || bidding || isBidBlockedByRule}
                       className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-black font-extrabold text-xs rounded-xl transition shadow disabled:opacity-40 shrink-0"
                     >
                       Jump Bid
                     </button>
                   </form>
 
-                  {currentLot.winningFranchiseId === myFranchise?.id && (
+                  {/* Opt-Out / Drop Out Action */}
+                  {myFranchise && (
+                    <div className="flex items-center justify-center pt-1">
+                      <button
+                        type="button"
+                        onClick={handleOptOut}
+                        disabled={optingOut || isMyFranchiseOptedOut || isMyFranchiseLeading}
+                        className="px-4 py-2 rounded-xl bg-rose-950/60 hover:bg-rose-900/70 border border-rose-800/60 text-rose-300 text-xs font-bold flex items-center gap-1.5 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                        title={
+                          isMyFranchiseLeading
+                            ? 'You hold the highest bid and cannot drop out unless outbid'
+                            : isMyFranchiseOptedOut
+                              ? 'You already opted out of this player'
+                              : 'Drop out of bidding for this player (frees a slot for others)'
+                        }
+                      >
+                        <XCircle className="w-3.5 h-3.5" />
+                        <span>
+                          {isMyFranchiseOptedOut
+                            ? 'Opted Out'
+                            : isMyFranchiseActiveBidder
+                              ? optingOut ? 'Dropping Out...' : 'Drop Out of Bidding'
+                              : optingOut ? 'Passing...' : 'Pass / Opt Out'}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+
+                  {isMyFranchiseLeading && (
                     <p className="text-xs text-emerald-400 font-semibold flex items-center justify-center gap-1">
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       You currently hold the highest bid!
+                    </p>
+                  )}
+
+                  {isMyFranchiseOptedOut && (
+                    <p className="text-xs text-rose-300 font-semibold flex items-center justify-center gap-1">
+                      <XCircle className="w-3.5 h-3.5" />
+                      You opted out of this player.
+                    </p>
+                  )}
+
+                  {!isMyFranchiseOptedOut && !isMyFranchiseLeading && isBidderSlotsFull && !isMyFranchiseActiveBidder && (
+                    <p className="text-xs text-amber-300 font-semibold flex items-center justify-center gap-1">
+                      <AlertCircle className="w-3.5 h-3.5" />
+                      2 bidders are currently bidding. Wait for one to drop out.
                     </p>
                   )}
                 </div>

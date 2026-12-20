@@ -47,6 +47,9 @@ public class AuctionStateResponse {
         private String winningOwnerName;
         private LotStatus status;
         private Instant timerExpiresAt;
+        private List<UUID> activeBidderFranchiseIds;
+        private List<UUID> optedOutFranchiseIds;
+        private Integer maxActiveBidders;
     }
 
     @Data
