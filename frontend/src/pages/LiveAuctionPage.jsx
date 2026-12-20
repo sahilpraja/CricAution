@@ -3,8 +3,6 @@ import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { auctionAPI, leagueAPI, playerAPI } from '../api/client';
 import { useAuctionSocket } from '../hooks/useAuctionSocket';
-import { useVideoCall } from '../hooks/useVideoCall';
-import { AuctionVideoPanel } from '../components/AuctionVideoPanel';
 import {
   Trophy,
   Play,
@@ -42,12 +40,10 @@ export const LiveAuctionPage = () => {
   const [leagueDetails, setLeagueDetails] = useState(null);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [deletingAuction, setDeletingAuction] = useState(false);
-
-  const videoCall = useVideoCall(leagueId, user);
   const [secondsRemaining, setSecondsRemaining] = useState(20);
   const [history, setHistory] = useState([]);
   const [activeTab, setActiveTab] = useState('bids'); // 'bids' or 'history'
-  const [mobileSection, setMobileSection] = useState('auction'); // 'auction' | 'video' | 'purses' | 'feed'
+  const [mobileSection, setMobileSection] = useState('auction'); // 'auction' | 'purses' | 'feed'
   const [loading, setLoading] = useState(true);
   const [bidding, setBidding] = useState(false);
   const [customBidAmount, setCustomBidAmount] = useState('');
@@ -432,10 +428,9 @@ export const LiveAuctionPage = () => {
       )}
 
       {/* Mobile / Tablet Quick Section Switcher */}
-      <div className="lg:hidden grid grid-cols-4 gap-1.5 bg-[#111b2e] border border-slate-800 p-1.5 rounded-2xl sticky top-[62px] z-30 shadow-lg">
+      <div className="lg:hidden grid grid-cols-3 gap-1.5 bg-[#111b2e] border border-slate-800 p-1.5 rounded-2xl sticky top-[62px] z-30 shadow-lg">
         {[
           { id: 'auction', label: 'Auction' },
-          { id: 'video', label: `Video (${videoCall.participants.length}/5)` },
           { id: 'purses', label: 'Purses' },
           { id: 'feed', label: 'Bids' },
         ].map((tab) => (
@@ -693,13 +688,9 @@ export const LiveAuctionPage = () => {
           </div>
         </div>
 
-        {/* Right Column: Live Video Call (5 Participants) + Live Feed & History */}
-        <div className={`lg:col-span-3 space-y-4 ${mobileSection === 'video' || mobileSection === 'feed' ? 'block' : 'hidden lg:block'}`}>
-          <div className={mobileSection === 'video' ? 'block' : 'hidden lg:block'}>
-            <AuctionVideoPanel currentUser={user} videoCall={videoCall} />
-          </div>
-
-          <div className={`bg-[#121829] border border-slate-800 rounded-2xl p-4 shadow-xl flex flex-col h-[420px] lg:h-[360px] ${mobileSection === 'feed' ? 'flex' : 'hidden lg:flex'}`}>
+        {/* Right Column: Live Feed & History Tabs */}
+        <div className={`lg:col-span-3 space-y-3 ${mobileSection === 'feed' ? 'block' : 'hidden lg:block'}`}>
+          <div className="bg-[#121829] border border-slate-800 rounded-2xl p-4 shadow-xl flex flex-col h-[480px] lg:h-[560px]">
             {/* Tabs */}
             <div className="flex items-center space-x-2 pb-3 border-b border-slate-800/80 mb-3">
               <button
