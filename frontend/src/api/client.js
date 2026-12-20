@@ -79,6 +79,10 @@ export const leagueAPI = {
     const res = await apiClient.put(`/leagues/${leagueId}/settings`, data);
     return res.data;
   },
+  deleteLeague: async (leagueId) => {
+    const res = await apiClient.delete(`/leagues/${leagueId}`);
+    return res.data;
+  },
 };
 
 export const playerAPI = {
@@ -298,6 +302,14 @@ export const adminAPI = {
   },
   updateFinalResults: async (leagueId, data) => {
     const res = await apiClient.put(`/admin/final-results/${leagueId}`, data);
+    return res.data;
+  },
+  getAllLeagues: async () => {
+    const res = await apiClient.get('/admin/leagues');
+    return res.data;
+  },
+  deleteLeague: async (leagueId) => {
+    const res = await apiClient.delete(`/admin/leagues/${leagueId}`);
     return res.data;
   },
 };

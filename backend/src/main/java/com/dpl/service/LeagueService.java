@@ -16,4 +16,5 @@ public interface LeagueService {
     List<FranchiseResponse> getLeagueFranchises(UUID leagueId);
     FranchiseResponse getFranchiseDetails(UUID franchiseId);
     LeagueResponse updateLeagueSettings(UUID leagueId, UUID userId, com.dpl.dto.league.UpdateLeagueSettingsRequest request);
+    void deleteLeague(UUID leagueId, UUID userId);
 }

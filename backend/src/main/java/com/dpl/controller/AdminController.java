@@ -3,6 +3,7 @@ package com.dpl.controller;
 import com.dpl.dto.admin.*;
 import com.dpl.dto.auction.AuctionResponse;
 import com.dpl.dto.common.ApiResponse;
+import com.dpl.dto.league.LeagueResponse;
 import com.dpl.dto.player.PlayerCreateRequest;
 import com.dpl.dto.player.PlayerResponse;
 import com.dpl.dto.player.PlayerUpdateRequest;
@@ -145,5 +146,17 @@ public class AdminController {
     ) {
         FinalSeasonResultResponse response = adminService.updateFinalSeasonResults(leagueId, request);
         return ResponseEntity.ok(ApiResponse.success("Final season results & treat status updated", response));
+    }
+
+    @GetMapping("/leagues")
+    public ResponseEntity<ApiResponse<List<LeagueResponse>>> getAllLeagues() {
+        List<LeagueResponse> response = adminService.getAllLeagues();
+        return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
+    @DeleteMapping("/leagues/{leagueId}")
+    public ResponseEntity<ApiResponse<String>> deleteLeague(@PathVariable UUID leagueId) {
+        adminService.deleteLeague(leagueId);
+        return ResponseEntity.ok(ApiResponse.success("League permanently deleted by Super Admin"));
     }
 }

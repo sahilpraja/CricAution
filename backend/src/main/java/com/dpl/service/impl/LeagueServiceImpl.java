@@ -213,6 +213,26 @@ public class LeagueServiceImpl implements LeagueService {
         return buildLeagueResponse(league, userId);
     }
 
+    @Override
+    @Transactional
+    public void deleteLeague(UUID leagueId, UUID userId) {
+        League league = leagueRepository.findById(leagueId)
+                .orElseThrow(() -> new ResourceNotFoundException("League not found with ID: " + leagueId));
+
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+
+        boolean isCreator = league.getCreatedBy() != null && league.getCreatedBy().getId().equals(userId);
+        boolean isSuperAdmin = "ROLE_SUPER_ADMIN".equals(user.getRole());
+
+        if (!isCreator && !isSuperAdmin) {
+            throw new BadRequestException("Only the league creator or Super Admin can delete this league.");
+        }
+
+        leagueRepository.delete(league);
+        leagueRepository.flush();
+    }
+
     private LeagueResponse buildLeagueResponse(League league, UUID currentUserId) {
         List<LeagueMember> members = leagueMemberRepository.findByLeagueIdOrderByJoinedAtAsc(league.getId());
         List<Franchise> franchises = franchiseRepository.findByLeagueIdOrderByCreatedAtAsc(league.getId());

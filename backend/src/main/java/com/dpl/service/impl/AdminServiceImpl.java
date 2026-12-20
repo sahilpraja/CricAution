@@ -2,6 +2,7 @@ package com.dpl.service.impl;
 
 import com.dpl.dto.admin.*;
 import com.dpl.dto.auction.AuctionResponse;
+import com.dpl.dto.league.LeagueResponse;
 import com.dpl.dto.player.PlayerCreateRequest;
 import com.dpl.dto.player.PlayerResponse;
 import com.dpl.dto.player.PlayerUpdateRequest;
@@ -369,6 +370,48 @@ public class AdminServiceImpl implements AdminService {
         FinalSeasonResult result = finalSeasonResultRepository.findByLeagueId(leagueId)
                 .orElseThrow(() -> new ResourceNotFoundException("Final season results not yet initialized for league: " + leagueId));
         return toFinalSeasonResultResponse(result);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<LeagueResponse> getAllLeagues() {
+        return leagueRepository.findAll().stream()
+                .sorted(Comparator.comparing(League::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder())))
+                .map(l -> LeagueResponse.builder()
+                        .id(l.getId())
+                        .name(l.getName())
+                        .invitationCode(l.getInvitationCode())
+                        .season(l.getSeason())
+                        .maxTeams(l.getMaxTeams())
+                        .plannedParticipants(l.getPlannedParticipants())
+                        .currentMemberCount((int) leagueMemberRepository.countByLeagueId(l.getId()))
+                        .purseAmountCr(l.getPurseAmountCr())
+                        .minSquadSize(l.getMinSquadSize())
+                        .maxSquadSize(l.getMaxSquadSize())
+                        .auctionTimerSeconds(l.getAuctionTimerSeconds())
+                        .status(l.getStatus())
+                        .createdById(l.getCreatedBy() != null ? l.getCreatedBy().getId() : null)
+                        .createdByUsername(l.getCreatedBy() != null ? l.getCreatedBy().getUsername() : null)
+                        .createdAt(l.getCreatedAt())
+                        .build())
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    @Transactional
+    public void deleteLeague(UUID leagueId) {
+        League league = leagueRepository.findById(leagueId)
+                .orElseThrow(() -> new ResourceNotFoundException("League not found: " + leagueId));
+
+        String name = league.getName();
+        auctionRepository.findByLeagueId(leagueId).ifPresent(auction -> {
+            auction.setCurrentLotId(null);
+            auctionRepository.saveAndFlush(auction);
+        });
+
+        leagueRepository.delete(league);
+        leagueRepository.flush();
+        log.info("Super Admin permanently deleted league '{}' ({})", name, leagueId);
     }
 
     private FinalSeasonResultResponse toFinalSeasonResultResponse(FinalSeasonResult r) {

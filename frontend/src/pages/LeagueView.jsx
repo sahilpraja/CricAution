@@ -1,9 +1,35 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Trophy, Copy, Check, Users, Shield, Clock, Coins, Sparkles, AlertCircle } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { leagueAPI } from '../api/client';
+import { Trophy, Copy, Check, Users, Shield, Clock, Coins, Trash2, AlertTriangle } from 'lucide-react';
 
 export const LeagueView = ({ league, onRefresh }) => {
+  const { user, isSuperAdmin } = useAuth();
   const [copied, setCopied] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+
+  const currentUserId = user?.userId || user?.id;
+  const canDeleteLeague =
+    isSuperAdmin || (league?.createdById && currentUserId && league.createdById === currentUserId);
+
+  const handleDeleteLeague = async () => {
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      const res = await leagueAPI.deleteLeague(league.id);
+      if (res?.success) {
+        setShowDeleteModal(false);
+        if (onRefresh) onRefresh();
+      }
+    } catch (err) {
+      setDeleteError(err?.response?.data?.message || 'Failed to delete league');
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const copyCode = () => {
     if (league?.invitationCode) {
@@ -60,6 +86,20 @@ export const LeagueView = ({ league, onRefresh }) => {
                 <Trophy className="w-4 h-4 text-amber-400" />
                 <span>Leaderboard</span>
               </Link>
+              {canDeleteLeague && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeleteError('');
+                    setShowDeleteModal(true);
+                  }}
+                  className="inline-flex items-center space-x-2 px-4 py-2.5 rounded-xl bg-rose-950/70 hover:bg-rose-900 border border-rose-700/60 text-rose-300 hover:text-white font-bold text-xs transition shadow-md"
+                  title="Permanently Delete League"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>Delete League</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -241,6 +281,43 @@ export const LeagueView = ({ league, onRefresh }) => {
           </div>
         </div>
       </div>
+
+      {/* Permanent Delete League Modal */}
+      {showDeleteModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+          <div className="bg-[#121829] border border-rose-500/40 rounded-3xl w-full max-w-md p-6 shadow-2xl space-y-4">
+            <div className="flex items-center space-x-3 text-rose-400">
+              <AlertTriangle className="w-6 h-6 shrink-0" />
+              <h3 className="text-lg font-black text-white">Permanently Delete League?</h3>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              This will permanently delete <strong className="text-white">{league.name}</strong> along with all franchises, members, auctions, bids, squads, points history, and votes. This action cannot be undone.
+            </p>
+            {deleteError && (
+              <div className="rounded-xl bg-rose-950/60 border border-rose-500/60 p-3 text-xs font-bold text-rose-300">
+                {deleteError}
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowDeleteModal(false)}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteLeague}
+                disabled={deleting}
+                className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black disabled:opacity-50"
+              >
+                {deleting ? 'Deleting...' : 'Permanently Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

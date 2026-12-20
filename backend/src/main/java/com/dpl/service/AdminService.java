@@ -2,6 +2,7 @@ package com.dpl.service;
 
 import com.dpl.dto.admin.*;
 import com.dpl.dto.auction.AuctionResponse;
+import com.dpl.dto.league.LeagueResponse;
 import com.dpl.dto.player.PlayerCreateRequest;
 import com.dpl.dto.player.PlayerResponse;
 import com.dpl.dto.player.PlayerUpdateRequest;
@@ -26,4 +27,6 @@ public interface AdminService {
     AuctionResponse lockAuctionSelection(UUID auctionId, boolean isLocked);
     FinalSeasonResultResponse updateFinalSeasonResults(UUID leagueId, UpdateFinalResultRequest request);
     FinalSeasonResultResponse getFinalSeasonResults(UUID leagueId);
+    List<LeagueResponse> getAllLeagues();
+    void deleteLeague(UUID leagueId);
 }

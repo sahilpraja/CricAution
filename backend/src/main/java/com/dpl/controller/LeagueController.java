@@ -71,4 +71,12 @@ public class LeagueController {
         LeagueResponse updated = leagueService.updateLeagueSettings(leagueId, userDetails.getId(), request);
         return ResponseEntity.ok(ApiResponse.success("League settings updated successfully", updated));
     }
+
+    @DeleteMapping("/{leagueId}")
+    public ResponseEntity<ApiResponse<String>> deleteLeague(
+            @PathVariable UUID leagueId,
+            @AuthenticationPrincipal CustomUserDetails userDetails) {
+        leagueService.deleteLeague(leagueId, userDetails.getId());
+        return ResponseEntity.ok(ApiResponse.success("League permanently deleted"));
+    }
 }
