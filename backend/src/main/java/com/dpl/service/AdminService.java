@@ -17,7 +17,10 @@ public interface AdminService {
     void deletePlayer(UUID playerId);
     PlayerResponse togglePlayerActive(UUID playerId);
     AuctionResponse createAuction(CreateAuctionRequest request);
+    List<AuctionResponse> getAllAuctions();
     AuctionResponse getAuction(UUID auctionId);
+    AuctionResponse updateAuction(UUID auctionId, UpdateAuctionRequest request);
+    void deleteAuction(UUID auctionId);
     List<PlayerResponse> selectAuctionPlayers(UUID auctionId, SelectAuctionPlayersRequest request);
     List<PlayerResponse> getAuctionSelectedPlayers(UUID auctionId);
     AuctionResponse lockAuctionSelection(UUID auctionId, boolean isLocked);

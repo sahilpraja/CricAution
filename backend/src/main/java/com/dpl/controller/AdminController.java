@@ -64,6 +64,12 @@ public class AdminController {
         return ResponseEntity.ok(ApiResponse.success("Player active status updated", response));
     }
 
+    @GetMapping("/auctions")
+    public ResponseEntity<ApiResponse<List<AuctionResponse>>> getAllAuctions() {
+        List<AuctionResponse> response = adminService.getAllAuctions();
+        return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
     @PostMapping("/auctions")
     public ResponseEntity<ApiResponse<AuctionResponse>> createAuction(@Valid @RequestBody CreateAuctionRequest request) {
         AuctionResponse response = adminService.createAuction(request);
@@ -74,6 +80,21 @@ public class AdminController {
     public ResponseEntity<ApiResponse<AuctionResponse>> getAuction(@PathVariable UUID auctionId) {
         AuctionResponse response = adminService.getAuction(auctionId);
         return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
+    @PutMapping("/auctions/{auctionId}")
+    public ResponseEntity<ApiResponse<AuctionResponse>> updateAuction(
+            @PathVariable UUID auctionId,
+            @Valid @RequestBody UpdateAuctionRequest request
+    ) {
+        AuctionResponse response = adminService.updateAuction(auctionId, request);
+        return ResponseEntity.ok(ApiResponse.success("Auction updated successfully by Super Admin", response));
+    }
+
+    @DeleteMapping("/auctions/{auctionId}")
+    public ResponseEntity<ApiResponse<String>> deleteAuction(@PathVariable UUID auctionId) {
+        adminService.deleteAuction(auctionId);
+        return ResponseEntity.ok(ApiResponse.success("Auction deleted successfully by Super Admin"));
     }
 
     @PostMapping("/auctions/{auctionId}/select-players")

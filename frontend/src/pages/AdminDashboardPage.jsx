@@ -239,16 +239,16 @@ export const AdminDashboardPage = () => {
             <div className="w-12 h-12 rounded-2xl bg-purple-500/20 text-purple-400 border border-purple-500/40 flex items-center justify-center">
               <Gavel className="w-6 h-6" />
             </div>
-            <h3 className="text-lg font-black text-white">Auction Player Selection</h3>
+            <h3 className="text-lg font-black text-white">Auction Management &amp; Pools</h3>
             <p className="text-xs text-slate-400">
-              Set custom auction pool limits (e.g. 20, 30, 40, 50, all, custom number). Handpick which players enter the bidding room and lock the pool before auction starts.
+              Create, edit, or delete auctions, configure timers and bid increments, handpick custom player pools, and lock selections before bidding starts.
             </p>
           </div>
           <Link
             to="/admin/auctions"
             className="inline-flex items-center space-x-2 text-xs font-black text-purple-400 hover:text-purple-300 transition"
           >
-            <span>Configure Auction &amp; Pool →</span>
+            <span>Manage Auctions &amp; Pool →</span>
           </Link>
         </div>
 

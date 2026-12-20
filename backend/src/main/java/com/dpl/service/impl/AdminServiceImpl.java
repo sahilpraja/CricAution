@@ -193,10 +193,80 @@ public class AdminServiceImpl implements AdminService {
 
     @Override
     @Transactional(readOnly = true)
+    public List<AuctionResponse> getAllAuctions() {
+        return auctionRepository.findAll().stream()
+                .sorted(Comparator.comparing(Auction::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder())))
+                .map(this::toAuctionResponse)
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public AuctionResponse getAuction(UUID auctionId) {
         Auction auction = auctionRepository.findById(auctionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Auction not found: " + auctionId));
         return toAuctionResponse(auction);
+    }
+
+    @Override
+    @Transactional
+    public AuctionResponse updateAuction(UUID auctionId, UpdateAuctionRequest request) {
+        Auction auction = auctionRepository.findById(auctionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Auction not found: " + auctionId));
+
+        if (auction.getStatus() == AuctionStatus.IN_PROGRESS) {
+            throw new BadRequestException("Cannot edit auction settings while auction is IN_PROGRESS. Pause it first.");
+        }
+
+        if (request.getPlayerLimit() != null) {
+            long selectedCount = auctionSelectedPlayerRepository.countByAuctionId(auctionId);
+            if (request.getPlayerLimit() < selectedCount) {
+                throw new BadRequestException("Cannot set player limit (" + request.getPlayerLimit()
+                        + ") below currently selected players (" + selectedCount + "). Deselect players first.");
+            }
+            auction.setPlayerLimit(request.getPlayerLimit());
+        }
+
+        if (request.getName() != null && !request.getName().isBlank()) {
+            auction.setName(request.getName().trim());
+        }
+        if (request.getDescription() != null) {
+            auction.setDescription(request.getDescription().trim());
+        }
+        if (request.getMinBidIncrementCr() != null) {
+            auction.setMinBidIncrementCr(request.getMinBidIncrementCr());
+        }
+        if (request.getTimerSeconds() != null) {
+            auction.setTimerSeconds(request.getTimerSeconds());
+        }
+        if (request.getScheduledAt() != null) {
+            auction.setScheduledAt(request.getScheduledAt());
+        }
+
+        Auction saved = auctionRepository.save(auction);
+        log.info("Super Admin updated auction '{}' ({})", saved.getName(), auctionId);
+        return toAuctionResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public void deleteAuction(UUID auctionId) {
+        Auction auction = auctionRepository.findById(auctionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Auction not found: " + auctionId));
+
+        if (auction.getStatus() == AuctionStatus.IN_PROGRESS) {
+            throw new BadRequestException("Cannot delete an auction while it is IN_PROGRESS. Pause or end it first.");
+        }
+
+        String name = auction.getName();
+        auction.setCurrentLotId(null);
+        auctionRepository.saveAndFlush(auction);
+
+        auctionSelectedPlayerRepository.deleteByAuctionId(auctionId);
+        auctionSelectedPlayerRepository.flush();
+
+        auctionRepository.delete(auction);
+        log.info("Super Admin deleted auction '{}' ({})", name, auctionId);
     }
 
     @Override

@@ -252,12 +252,24 @@ export const adminAPI = {
     const res = await apiClient.put(`/admin/players/${id}/toggle-active`);
     return res.data;
   },
+  getAllAuctions: async () => {
+    const res = await apiClient.get('/admin/auctions');
+    return res.data;
+  },
   createAuction: async (data) => {
     const res = await apiClient.post('/admin/auctions', data);
     return res.data;
   },
   getAuction: async (id) => {
     const res = await apiClient.get(`/admin/auctions/${id}`);
+    return res.data;
+  },
+  updateAuction: async (id, data) => {
+    const res = await apiClient.put(`/admin/auctions/${id}`, data);
+    return res.data;
+  },
+  deleteAuction: async (id) => {
+    const res = await apiClient.delete(`/admin/auctions/${id}`);
     return res.data;
   },
   selectAuctionPlayers: async (auctionId, playerIds) => {
