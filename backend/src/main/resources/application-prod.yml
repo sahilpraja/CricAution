@@ -1,4 +1,9 @@
 spring:
+  main:
+    lazy-initialization: true
+  jmx:
+    enabled: false
+
   datasource:
     url: ${SPRING_DATASOURCE_URL}
     username: ${SPRING_DATASOURCE_USERNAME:}
@@ -8,9 +13,14 @@ spring:
       minimum-idle: 1
 
   jpa:
+    open-in-view: false
     hibernate:
       ddl-auto: validate
     show-sql: false
+    properties:
+      hibernate:
+        temp:
+          use_jdbc_metadata_defaults: false
 
   flyway:
     enabled: true
