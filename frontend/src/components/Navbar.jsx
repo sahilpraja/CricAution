@@ -234,24 +234,32 @@ export const Navbar = () => {
         <nav className="lg:hidden mt-3 pt-3 border-t border-slate-800/80 grid grid-cols-2 sm:grid-cols-3 gap-2">
           <Link
             to="/dashboard"
-            className="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-900/80 border border-slate-800 text-slate-200 flex items-center space-x-2"
+            className={`px-3 py-2.5 min-h-[42px] rounded-xl text-xs font-semibold border flex items-center space-x-2 transition ${
+              isActive('/dashboard')
+                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                : 'bg-slate-900/80 border-slate-800 text-slate-200'
+            }`}
           >
-            <Users className="w-3.5 h-3.5 text-emerald-400" />
+            <Users className="w-4 h-4 text-emerald-400 shrink-0" />
             <span>My League</span>
           </Link>
           <Link
             to="/players"
-            className="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-900/80 border border-slate-800 text-slate-200 flex items-center space-x-2"
+            className={`px-3 py-2.5 min-h-[42px] rounded-xl text-xs font-semibold border flex items-center space-x-2 transition ${
+              isActive('/players')
+                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                : 'bg-slate-900/80 border-slate-800 text-slate-200'
+            }`}
           >
-            <Layers className="w-3.5 h-3.5 text-emerald-400" />
+            <Layers className="w-4 h-4 text-emerald-400 shrink-0" />
             <span>Players</span>
           </Link>
           {isSuperAdmin && (
             <Link
               to="/admin"
-              className="px-3 py-2 rounded-xl text-xs font-black bg-amber-500 text-black flex items-center space-x-2"
+              className="px-3 py-2.5 min-h-[42px] rounded-xl text-xs font-black bg-amber-500 text-black flex items-center space-x-2"
             >
-              <Crown className="w-3.5 h-3.5 fill-black" />
+              <Crown className="w-4 h-4 fill-black shrink-0" />
               <span>Admin</span>
             </Link>
           )}
@@ -259,37 +267,57 @@ export const Navbar = () => {
             <>
               <Link
                 to={`/league/${activeLeagueId}/auction`}
-                className="px-3 py-2 rounded-xl text-xs font-bold bg-emerald-950/70 border border-emerald-700/60 text-emerald-300 flex items-center space-x-2"
+                className={`px-3 py-2.5 min-h-[42px] rounded-xl text-xs font-bold border flex items-center space-x-2 transition ${
+                  location.pathname.includes('/auction')
+                    ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                    : 'bg-emerald-950/70 border-emerald-700/60 text-emerald-300'
+                }`}
               >
-                <Gavel className="w-3.5 h-3.5" />
+                <Gavel className="w-4 h-4 shrink-0" />
                 <span>Live Auction</span>
               </Link>
               <Link
                 to={`/league/${activeLeagueId}/daily-points`}
-                className="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-900/80 border border-slate-800 text-slate-200 flex items-center space-x-2"
+                className={`px-3 py-2.5 min-h-[42px] rounded-xl text-xs font-semibold border flex items-center space-x-2 transition ${
+                  location.pathname.includes('/daily-points')
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                    : 'bg-slate-900/80 border-slate-800 text-slate-200'
+                }`}
               >
-                <Edit3 className="w-3.5 h-3.5 text-emerald-400" />
+                <Edit3 className="w-4 h-4 text-emerald-400 shrink-0" />
                 <span>Daily Points</span>
               </Link>
               <Link
                 to={`/league/${activeLeagueId}/squad`}
-                className="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-900/80 border border-slate-800 text-slate-200 flex items-center space-x-2"
+                className={`px-3 py-2.5 min-h-[42px] rounded-xl text-xs font-semibold border flex items-center space-x-2 transition ${
+                  location.pathname.includes('/squad')
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                    : 'bg-slate-900/80 border-slate-800 text-slate-200'
+                }`}
               >
-                <Shield className="w-3.5 h-3.5 text-emerald-400" />
+                <Shield className="w-4 h-4 text-emerald-400 shrink-0" />
                 <span>Squads</span>
               </Link>
               <Link
                 to={`/league/${activeLeagueId}/leaderboard`}
-                className="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-900/80 border border-slate-800 text-slate-200 flex items-center space-x-2"
+                className={`px-3 py-2.5 min-h-[42px] rounded-xl text-xs font-semibold border flex items-center space-x-2 transition ${
+                  location.pathname.includes('/leaderboard')
+                    ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
+                    : 'bg-slate-900/80 border-slate-800 text-slate-200'
+                }`}
               >
-                <Trophy className="w-3.5 h-3.5 text-amber-400" />
+                <Trophy className="w-4 h-4 text-amber-400 shrink-0" />
                 <span>Leaderboard</span>
               </Link>
               <Link
                 to={`/league/${activeLeagueId}/treat-tracker`}
-                className="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-900/80 border border-slate-800 text-slate-200 flex items-center space-x-2"
+                className={`px-3 py-2.5 min-h-[42px] rounded-xl text-xs font-semibold border flex items-center space-x-2 transition ${
+                  location.pathname.includes('/treat-tracker')
+                    ? 'bg-rose-500/20 border-rose-500/40 text-rose-300'
+                    : 'bg-slate-900/80 border-slate-800 text-slate-200'
+                }`}
               >
-                <UtensilsCrossed className="w-3.5 h-3.5 text-rose-400" />
+                <UtensilsCrossed className="w-4 h-4 text-rose-400 shrink-0" />
                 <span>Treat Poll</span>
               </Link>
             </>

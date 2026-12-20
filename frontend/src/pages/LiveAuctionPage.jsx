@@ -3,6 +3,8 @@ import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { auctionAPI, leagueAPI, playerAPI } from '../api/client';
 import { useAuctionSocket } from '../hooks/useAuctionSocket';
+import { useVideoCall } from '../hooks/useVideoCall';
+import { AuctionVideoPanel } from '../components/AuctionVideoPanel';
 import {
   Trophy,
   Play,
@@ -40,9 +42,12 @@ export const LiveAuctionPage = () => {
   const [leagueDetails, setLeagueDetails] = useState(null);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [deletingAuction, setDeletingAuction] = useState(false);
+
+  const videoCall = useVideoCall(leagueId, user);
   const [secondsRemaining, setSecondsRemaining] = useState(20);
   const [history, setHistory] = useState([]);
   const [activeTab, setActiveTab] = useState('bids'); // 'bids' or 'history'
+  const [mobileSection, setMobileSection] = useState('auction'); // 'auction' | 'video' | 'purses' | 'feed'
   const [loading, setLoading] = useState(true);
   const [bidding, setBidding] = useState(false);
   const [customBidAmount, setCustomBidAmount] = useState('');
@@ -334,15 +339,15 @@ export const LiveAuctionPage = () => {
   }
 
   return (
-    <div className="min-h-[calc(100vh-73px)] bg-[#0a0e1a] text-slate-100 p-4 md:p-6 space-y-4">
+    <div className="min-h-[calc(100vh-73px)] bg-[#070d19] text-slate-100 p-3 sm:p-4 md:p-6 space-y-4">
       {/* Top Broadcast Bar */}
-      <div className="bg-[#121829] border border-slate-800 rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-xl">
-        <div className="flex items-center space-x-3">
-          <div className="flex items-center space-x-2 px-3 py-1 rounded-full bg-rose-950/60 border border-rose-800/60 text-rose-400 text-xs font-bold uppercase tracking-wider animate-pulse">
+      <div className="bg-[#111b2e] border border-slate-800 rounded-2xl p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-xl">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          <div className="flex items-center space-x-2 px-3 py-1 rounded-full bg-rose-950/60 border border-rose-800/60 text-rose-400 text-[11px] sm:text-xs font-bold uppercase tracking-wider animate-pulse">
             <Radio className="w-3.5 h-3.5" />
             <span>{connected ? 'Live STOMP Stream' : 'Connecting...'}</span>
           </div>
-          <span className="text-xs text-slate-400 font-mono">
+          <span className="text-[11px] sm:text-xs text-slate-400 font-mono">
             Lot #{currentLot?.lotNumber || '-'} • Sold: {auctionState?.soldLots || 0} • Unsold: {auctionState?.unsoldLots || 0}
           </span>
         </div>
@@ -350,13 +355,13 @@ export const LiveAuctionPage = () => {
         {/* Global Action Message Banner */}
         {actionMessage && (
           <div className="px-4 py-1.5 rounded-xl bg-purple-950/90 border border-purple-700/80 text-amber-300 text-xs font-bold animate-bounce shadow-lg flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5" />
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
             <span>{actionMessage}</span>
           </div>
         )}
 
         {/* Auction Controls & Audio Toggle */}
-        <div className="flex items-center space-x-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => setSoundEnabled(!soundEnabled)}
             className={`p-2 rounded-lg border transition ${soundEnabled ? 'text-amber-400 border-amber-500/40 bg-amber-500/10' : 'text-slate-500 border-slate-800 bg-slate-900'}`}
@@ -426,10 +431,33 @@ export const LiveAuctionPage = () => {
         </div>
       )}
 
-      {/* Main Grid: 3 Columns */}
+      {/* Mobile / Tablet Quick Section Switcher */}
+      <div className="lg:hidden grid grid-cols-4 gap-1.5 bg-[#111b2e] border border-slate-800 p-1.5 rounded-2xl sticky top-[62px] z-30 shadow-lg">
+        {[
+          { id: 'auction', label: 'Auction' },
+          { id: 'video', label: `Video (${videoCall.participants.length}/5)` },
+          { id: 'purses', label: 'Purses' },
+          { id: 'feed', label: 'Bids' },
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setMobileSection(tab.id)}
+            className={`py-2 px-1.5 rounded-xl text-[11px] font-bold transition truncate ${
+              mobileSection === tab.id
+                ? 'bg-emerald-500 text-slate-950 shadow'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Main Grid: 3 Columns on Desktop, Tabbed on Mobile */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Left Column: 4 Franchises Live Purse Tracker */}
-        <div className="lg:col-span-3 space-y-3">
+        {/* Left Column: Franchises Live Purse Tracker */}
+        <div className={`lg:col-span-3 space-y-3 ${mobileSection === 'purses' ? 'block' : 'hidden lg:block'}`}>
           <div className="bg-[#121829] border border-slate-800 rounded-2xl p-4 shadow-xl">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3 flex items-center gap-1.5">
               <Coins className="w-3.5 h-3.5 text-amber-400" />
@@ -486,8 +514,8 @@ export const LiveAuctionPage = () => {
         </div>
 
         {/* Center Column: The Auction Block */}
-        <div className="lg:col-span-6 space-y-4">
-          <div className="bg-[#121829] border border-slate-800 rounded-3xl p-6 md:p-8 shadow-2xl relative overflow-hidden text-center flex flex-col justify-between min-h-[560px]">
+        <div className={`lg:col-span-6 space-y-4 ${mobileSection === 'auction' ? 'block' : 'hidden lg:block'}`}>
+          <div className="bg-[#121829] border border-slate-800 rounded-3xl p-4 sm:p-6 md:p-8 shadow-2xl relative overflow-hidden text-center flex flex-col justify-between min-h-[420px] lg:min-h-[560px]">
             {/* Background Glow */}
             <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 h-96 bg-purple-600/10 rounded-full blur-3xl pointer-events-none"></div>
 
@@ -575,25 +603,25 @@ export const LiveAuctionPage = () => {
                     <button
                       onClick={() => handlePlaceBid(nextMinBid)}
                       disabled={bidding || currentLot.winningFranchiseId === myFranchise?.id}
-                      className="py-3 px-2 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-black font-extrabold text-sm shadow-lg shadow-amber-500/20 transition disabled:opacity-40"
+                      className="py-3 px-1.5 sm:px-2 min-h-[44px] rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-black font-extrabold text-xs sm:text-sm shadow-lg shadow-amber-500/20 transition disabled:opacity-40"
                     >
-                      Bid ₹{nextMinBid.toFixed(2)} Cr
+                      ₹{nextMinBid.toFixed(2)} Cr
                     </button>
 
                     <button
                       onClick={() => handlePlaceBid(nextMinBid + 0.20)}
                       disabled={bidding || currentLot.winningFranchiseId === myFranchise?.id}
-                      className="py-3 px-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs shadow-md shadow-purple-600/30 transition disabled:opacity-40"
+                      className="py-3 px-1.5 sm:px-2 min-h-[44px] rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs shadow-md shadow-purple-600/30 transition disabled:opacity-40"
                     >
-                      Bid ₹{(nextMinBid + 0.20).toFixed(2)} Cr
+                      ₹{(nextMinBid + 0.20).toFixed(2)} Cr
                     </button>
 
                     <button
                       onClick={() => handlePlaceBid(nextMinBid + 0.50)}
                       disabled={bidding || currentLot.winningFranchiseId === myFranchise?.id}
-                      className="py-3 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs border border-slate-700 transition disabled:opacity-40"
+                      className="py-3 px-1.5 sm:px-2 min-h-[44px] rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs border border-slate-700 transition disabled:opacity-40"
                     >
-                      Bid ₹{(nextMinBid + 0.50).toFixed(2)} Cr
+                      ₹{(nextMinBid + 0.50).toFixed(2)} Cr
                     </button>
                   </div>
 
@@ -665,9 +693,13 @@ export const LiveAuctionPage = () => {
           </div>
         </div>
 
-        {/* Right Column: Live Feed & History Tabs */}
-        <div className="lg:col-span-3 space-y-3">
-          <div className="bg-[#121829] border border-slate-800 rounded-2xl p-4 shadow-xl flex flex-col h-[560px]">
+        {/* Right Column: Live Video Call (5 Participants) + Live Feed & History */}
+        <div className={`lg:col-span-3 space-y-4 ${mobileSection === 'video' || mobileSection === 'feed' ? 'block' : 'hidden lg:block'}`}>
+          <div className={mobileSection === 'video' ? 'block' : 'hidden lg:block'}>
+            <AuctionVideoPanel currentUser={user} videoCall={videoCall} />
+          </div>
+
+          <div className={`bg-[#121829] border border-slate-800 rounded-2xl p-4 shadow-xl flex flex-col h-[420px] lg:h-[360px] ${mobileSection === 'feed' ? 'flex' : 'hidden lg:flex'}`}>
             {/* Tabs */}
             <div className="flex items-center space-x-2 pb-3 border-b border-slate-800/80 mb-3">
               <button

@@ -327,3 +327,10 @@ export const healthAPI = {
     return res.data;
   },
 };
+
+export const videoAPI = {
+  getIceConfig: async (leagueId) => {
+    const res = await apiClient.get(`/leagues/${leagueId}/video/ice-config`);
+    return res.data;
+  },
+};

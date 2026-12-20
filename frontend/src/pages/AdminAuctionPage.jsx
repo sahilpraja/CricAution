@@ -444,8 +444,82 @@ export const AdminAuctionPage = () => {
             <strong className="text-emerald-400">Create Auction for League</strong>.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+          <>
+            {/* Mobile Card List */}
+            <div className="grid grid-cols-1 gap-3 md:hidden">
+              {auctions.map((a) => {
+                const isCurrent = auction?.id === a.id;
+                const isInProgress = a.status === 'IN_PROGRESS';
+                return (
+                  <div
+                    key={a.id}
+                    className={`rounded-2xl p-4 border space-y-3 ${
+                      isCurrent ? 'bg-amber-500/5 border-amber-500/50' : 'bg-slate-900/60 border-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold text-white text-sm truncate">{a.name}</div>
+                        <div className="text-[11px] text-slate-400 truncate">{a.leagueName}</div>
+                      </div>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${statusBadgeClass(a.status)}`}>
+                        {a.status}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between text-xs text-slate-300 font-mono">
+                      <span className="text-amber-400 font-bold">
+                        Pool: {a.selectedPlayersCount}/{a.playerLimit}
+                      </span>
+                      <span>
+                        {a.timerSeconds}s • ₹{a.minBidIncrementCr} Cr
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800">
+                      <button
+                        onClick={() => selectAuctionIntoEditor(a)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition border ${
+                          isCurrent
+                            ? 'bg-amber-500 text-black border-amber-500'
+                            : 'bg-slate-900 text-slate-200 border-slate-700'
+                        }`}
+                      >
+                        {isCurrent ? 'Managing' : 'Manage Pool'}
+                      </button>
+                      <div className="flex items-center space-x-2">
+                        <button
+                          onClick={() => openEditModal(a)}
+                          disabled={isInProgress}
+                          className="p-2 rounded-lg bg-slate-900 border border-slate-700 text-amber-400 disabled:opacity-40"
+                          title="Edit auction"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => setDeletingAuction(a)}
+                          className="p-2 rounded-lg bg-slate-900 border border-slate-700 text-rose-400"
+                          title="Permanently delete auction"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                        <Link
+                          to={`/league/${a.leagueId}/auction`}
+                          className="p-2 rounded-lg bg-slate-900 border border-slate-700 text-emerald-400"
+                          title="Open Live Auction Room"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </Link>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-800 text-[10px] uppercase text-slate-400">
                   <th className="py-3 pr-4">Auction</th>
@@ -531,6 +605,7 @@ export const AdminAuctionPage = () => {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </div>
 

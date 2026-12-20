@@ -115,7 +115,7 @@ export const BrandLogo = ({ size = 'md', showSubtitle = true }) => {
           CricAuction
         </span>
         {showSubtitle && (
-          <p className="text-[10px] text-slate-400 uppercase tracking-widest font-bold mt-1">
+          <p className="hidden sm:block text-[10px] text-slate-400 uppercase tracking-widest font-bold mt-1">
             Cricket League Management System
           </p>
         )}
