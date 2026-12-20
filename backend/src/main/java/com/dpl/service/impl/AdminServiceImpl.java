@@ -254,10 +254,6 @@ public class AdminServiceImpl implements AdminService {
         Auction auction = auctionRepository.findById(auctionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Auction not found: " + auctionId));
 
-        if (auction.getStatus() == AuctionStatus.IN_PROGRESS) {
-            throw new BadRequestException("Cannot delete an auction while it is IN_PROGRESS. Pause or end it first.");
-        }
-
         String name = auction.getName();
         auction.setCurrentLotId(null);
         auctionRepository.saveAndFlush(auction);
@@ -266,7 +262,8 @@ public class AdminServiceImpl implements AdminService {
         auctionSelectedPlayerRepository.flush();
 
         auctionRepository.delete(auction);
-        log.info("Super Admin deleted auction '{}' ({})", name, auctionId);
+        auctionRepository.flush();
+        log.info("Super Admin permanently deleted auction '{}' ({})", name, auctionId);
     }
 
     @Override

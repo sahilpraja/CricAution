@@ -10,7 +10,6 @@ import { DashboardPage } from './pages/DashboardPage';
 import { PlayerCataloguePage } from './pages/PlayerCataloguePage';
 import { LiveAuctionPage } from './pages/LiveAuctionPage';
 import { SquadManagementPage } from './pages/SquadManagementPage';
-import { MatchCentrePage } from './pages/MatchCentrePage';
 import { LeaderboardPage } from './pages/LeaderboardPage';
 import { LandingPage } from './pages/LandingPage';
 import { TreatTrackerPage } from './pages/TreatTrackerPage';
@@ -85,22 +84,6 @@ export const App = () => {
                 element={
                   <ProtectedRoute>
                     <SquadManagementPage />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/matches"
-                element={
-                  <ProtectedRoute>
-                    <MatchCentrePage />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/league/:leagueId/matches"
-                element={
-                  <ProtectedRoute>
-                    <MatchCentrePage />
                   </ProtectedRoute>
                 }
               />

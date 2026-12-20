@@ -171,13 +171,6 @@ export const LeaderboardPage = () => {
             <Vote className="w-4 h-4 text-rose-400" />
             <span>Treat Poll</span>
           </Link>
-          <Link
-            to={`/league/${leagueId}/matches`}
-            className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-bold text-xs shadow-lg shadow-purple-600/30 transition flex items-center space-x-2"
-          >
-            <Calendar className="w-4 h-4 text-purple-300" />
-            <span>Match Centre →</span>
-          </Link>
         </div>
       </div>
 

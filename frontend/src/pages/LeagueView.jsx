@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Trophy, Copy, Check, Users, Shield, Clock, Coins, Sparkles, AlertCircle, Calendar } from 'lucide-react';
+import { Trophy, Copy, Check, Users, Shield, Clock, Coins, Sparkles, AlertCircle } from 'lucide-react';
 
 export const LeagueView = ({ league, onRefresh }) => {
   const [copied, setCopied] = useState(false);
@@ -59,13 +59,6 @@ export const LeagueView = ({ league, onRefresh }) => {
               >
                 <Trophy className="w-4 h-4 text-amber-400" />
                 <span>Leaderboard</span>
-              </Link>
-              <Link
-                to={`/league/${league.id}/matches`}
-                className="inline-flex items-center space-x-2 px-4 py-2.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 hover:border-blue-500/60 text-slate-200 hover:text-white font-bold text-xs transition shadow-md"
-              >
-                <Calendar className="w-4 h-4 text-blue-400" />
-                <span>Match Centre</span>
               </Link>
             </div>
           </div>

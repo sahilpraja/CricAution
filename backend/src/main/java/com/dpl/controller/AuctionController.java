@@ -87,4 +87,12 @@ public class AuctionController {
         List<AuctionHistoryItemResponse> history = auctionService.getAuctionHistory(leagueId);
         return ResponseEntity.ok(ApiResponse.success("Auction history retrieved", history));
     }
+
+    @DeleteMapping("/{leagueId}")
+    public ResponseEntity<ApiResponse<String>> deleteAuction(
+            @PathVariable UUID leagueId,
+            @AuthenticationPrincipal CustomUserDetails userDetails) {
+        auctionService.deleteAuction(leagueId, userDetails.getId());
+        return ResponseEntity.ok(ApiResponse.success("Auction permanently deleted"));
+    }
 }

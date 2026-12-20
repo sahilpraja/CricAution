@@ -128,11 +128,17 @@ class AdminServiceImplAuctionTest {
     }
 
     @Test
-    void deleteAuctionRejectsWhenInProgress() {
+    void deleteAuctionDeletesPermanentlyEvenWhenInProgress() {
         Auction a = sampleAuction(AuctionStatus.IN_PROGRESS);
+        a.setCurrentLotId(UUID.randomUUID());
         when(auctionRepository.findById(a.getId())).thenReturn(Optional.of(a));
 
-        assertThrows(BadRequestException.class, () -> adminService.deleteAuction(a.getId()));
-        verify(auctionRepository, never()).delete(any());
+        adminService.deleteAuction(a.getId());
+
+        assertNull(a.getCurrentLotId());
+        verify(auctionRepository).saveAndFlush(a);
+        verify(auctionSelectedPlayerRepository).deleteByAuctionId(a.getId());
+        verify(auctionRepository).delete(a);
+        verify(auctionRepository).flush();
     }
 }

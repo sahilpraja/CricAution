@@ -147,6 +147,10 @@ export const auctionAPI = {
     const res = await apiClient.get(`/auctions/${leagueId}/history`);
     return res.data;
   },
+  deleteAuction: async (leagueId) => {
+    const res = await apiClient.delete(`/auctions/${leagueId}`);
+    return res.data;
+  },
 };
 
 export const squadAPI = {

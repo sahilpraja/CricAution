@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { auctionAPI, leagueAPI, playerAPI } from '../api/client';
 import { useAuctionSocket } from '../hooks/useAuctionSocket';
@@ -27,13 +27,19 @@ import {
   PlusCircle,
   X,
   Gavel,
+  Trash2,
+  AlertTriangle,
 } from 'lucide-react';
 
 export const LiveAuctionPage = () => {
   const { leagueId } = useParams();
-  const { user } = useAuth();
+  const navigate = useNavigate();
+  const { user, isSuperAdmin } = useAuth();
 
   const [auctionState, setAuctionState] = useState(null);
+  const [leagueDetails, setLeagueDetails] = useState(null);
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [deletingAuction, setDeletingAuction] = useState(false);
   const [secondsRemaining, setSecondsRemaining] = useState(20);
   const [history, setHistory] = useState([]);
   const [activeTab, setActiveTab] = useState('bids'); // 'bids' or 'history'
@@ -118,8 +124,12 @@ export const LiveAuctionPage = () => {
 
   // WebSocket update handlers
   const handleStateUpdate = useCallback((newState, eventType, message) => {
+    if (eventType === 'AUCTION_DELETED') {
+      navigate('/dashboard');
+      return;
+    }
     setAuctionState(newState);
-    if (newState.timerSecondsRemaining !== undefined) {
+    if (newState?.timerSecondsRemaining !== undefined) {
       setSecondsRemaining(newState.timerSecondsRemaining);
     }
     if (message) {
@@ -149,10 +159,16 @@ export const LiveAuctionPage = () => {
   const fetchInitialState = async () => {
     setLoading(true);
     try {
-      const res = await auctionAPI.getState(leagueId);
+      const [res, leagueRes] = await Promise.all([
+        auctionAPI.getState(leagueId),
+        leagueAPI.getLeagueDetails(leagueId).catch(() => null),
+      ]);
       if (res.success && res.data) {
         setAuctionState(res.data);
         setSecondsRemaining(res.data.timerSecondsRemaining || 20);
+      }
+      if (leagueRes?.success && leagueRes.data) {
+        setLeagueDetails(leagueRes.data);
       }
     } catch (err) {
       console.error('Failed to load auction state', err);
@@ -160,6 +176,27 @@ export const LiveAuctionPage = () => {
       setLoading(false);
     }
   };
+
+  const handleDeleteAuction = async () => {
+    setDeletingAuction(true);
+    setErrorMessage(null);
+    try {
+      const res = await auctionAPI.deleteAuction(leagueId);
+      if (res?.success) {
+        setIsDeleteModalOpen(false);
+        navigate('/dashboard');
+      }
+    } catch (err) {
+      setErrorMessage(err.response?.data?.message || err.message || 'Failed to delete auction');
+      setIsDeleteModalOpen(false);
+    } finally {
+      setDeletingAuction(false);
+    }
+  };
+
+  const currentUserId = user?.userId || user?.id;
+  const canDeleteAuction =
+    isSuperAdmin || (leagueDetails?.createdById && currentUserId && leagueDetails.createdById === currentUserId);
 
   const fetchHistory = async () => {
     try {
@@ -364,6 +401,17 @@ export const LiveAuctionPage = () => {
             <Sparkles className="w-3.5 h-3.5 text-amber-300" />
             <span>Nominate Next Star</span>
           </button>
+
+          {canDeleteAuction && (
+            <button
+              onClick={() => setIsDeleteModalOpen(true)}
+              className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900 border border-rose-700/60 text-rose-300 text-xs font-semibold transition"
+              title="Permanently Delete Auction"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Delete</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -791,6 +839,38 @@ export const LiveAuctionPage = () => {
                     </div>
                   ))
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Permanent Delete Auction Modal */}
+      {isDeleteModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+          <div className="bg-[#121829] border border-rose-500/40 rounded-3xl w-full max-w-md p-6 shadow-2xl space-y-4">
+            <div className="flex items-center space-x-3 text-rose-400">
+              <AlertTriangle className="w-6 h-6 shrink-0" />
+              <h3 className="text-lg font-black text-white">Permanently Delete Auction?</h3>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              This will permanently delete the auction for <strong className="text-white">{leagueDetails?.name || 'this league'}</strong>, including its selected player pool, auction lots, and bid history. This action cannot be undone.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setIsDeleteModalOpen(false)}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteAuction}
+                disabled={deletingAuction}
+                className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black disabled:opacity-50"
+              >
+                {deletingAuction ? 'Deleting...' : 'Permanently Delete'}
+              </button>
             </div>
           </div>
         </div>

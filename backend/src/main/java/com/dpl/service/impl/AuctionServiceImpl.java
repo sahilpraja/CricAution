@@ -41,6 +41,7 @@ public class AuctionServiceImpl implements AuctionService {
     private final FranchiseRepository franchiseRepository;
     private final PlayerRepository playerRepository;
     private final AuctionSelectedPlayerRepository auctionSelectedPlayerRepository;
+    private final UserRepository userRepository;
     private final SimpMessagingTemplate messagingTemplate;
 
     private static final Object AUCTION_LOCK = new Object();
@@ -511,6 +512,43 @@ public class AuctionServiceImpl implements AuctionService {
                 .recentBids(recentBids)
                 .franchises(franchiseResponses)
                 .build();
+    }
+
+    @Override
+    @Transactional
+    public void deleteAuction(UUID leagueId, UUID userId) {
+        synchronized (AUCTION_LOCK) {
+            League league = leagueRepository.findById(leagueId)
+                    .orElseThrow(() -> new ResourceNotFoundException("League not found: " + leagueId));
+
+            User user = userRepository.findById(userId)
+                    .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+
+            boolean isCreator = league.getCreatedBy() != null && league.getCreatedBy().getId().equals(userId);
+            boolean isSuperAdmin = "ROLE_SUPER_ADMIN".equals(user.getRole());
+
+            if (!isCreator && !isSuperAdmin) {
+                throw new BadRequestException("Only the auction creator or Super Admin can delete this auction.");
+            }
+
+            Auction auction = auctionRepository.findByLeagueId(leagueId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Auction not found for league: " + leagueId));
+
+            UUID auctionId = auction.getId();
+            String name = auction.getName();
+
+            auction.setCurrentLotId(null);
+            auctionRepository.saveAndFlush(auction);
+
+            auctionSelectedPlayerRepository.deleteByAuctionId(auctionId);
+            auctionSelectedPlayerRepository.flush();
+
+            auctionRepository.delete(auction);
+            auctionRepository.flush();
+
+            log.info("User {} permanently deleted auction '{}' ({}) for league {}", user.getUsername(), name, auctionId, leagueId);
+            broadcastAuctionUpdate(leagueId, "AUCTION_DELETED", "Auction permanently deleted by " + user.getUsername(), null);
+        }
     }
 
     private void broadcastAuctionUpdate(UUID leagueId, String eventType, String message, AuctionStateResponse state) {

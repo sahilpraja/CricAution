@@ -17,5 +17,6 @@ public interface AuctionService {
     AuctionStateResponse placeBid(UUID leagueId, PlaceBidRequest request, UUID userId);
     AuctionStateResponse reAuctionLot(UUID leagueId, UUID lotId, UUID userId);
     List<AuctionHistoryItemResponse> getAuctionHistory(UUID leagueId);
+    void deleteAuction(UUID leagueId, UUID userId);
     void processTimerTick();
 }

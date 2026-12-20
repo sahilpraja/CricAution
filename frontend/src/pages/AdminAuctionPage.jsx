@@ -510,9 +510,8 @@ export const AdminAuctionPage = () => {
 
                           <button
                             onClick={() => setDeletingAuction(a)}
-                            disabled={isInProgress}
-                            title={isInProgress ? 'Pause auction before deleting' : 'Delete auction'}
-                            className="p-1.5 rounded-lg bg-slate-900 border border-slate-700 text-rose-400 hover:bg-rose-950/60 hover:border-rose-500/50 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                            title="Permanently delete auction"
+                            className="p-1.5 rounded-lg bg-slate-900 border border-slate-700 text-rose-400 hover:bg-rose-950/60 hover:border-rose-500/50 transition"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -828,7 +827,7 @@ export const AdminAuctionPage = () => {
               <h3 className="text-lg font-black text-white">Delete Auction?</h3>
             </div>
             <p className="text-xs text-slate-300 leading-relaxed">
-              Are you sure you want to delete <strong className="text-white">{deletingAuction.name}</strong> ({deletingAuction.leagueName})? This removes the auction configuration, selected player pool, and auction lots.
+              Are you sure you want to permanently delete <strong className="text-white">{deletingAuction.name}</strong> ({deletingAuction.leagueName})? This permanently removes the auction configuration, selected player pool, lots, and bid history and cannot be undone.
             </p>
             <div className="flex justify-end gap-2 pt-2">
               <button
