@@ -160,12 +160,27 @@ public class AdminController {
         return ResponseEntity.ok(ApiResponse.success("League permanently deleted by Super Admin"));
     }
 
+    @GetMapping("/players/all")
+    public ResponseEntity<ApiResponse<List<PlayerResponse>>> getAllPlayersForAdmin() {
+        List<PlayerResponse> response = adminService.getAllPlayersForAdmin();
+        return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
     @GetMapping("/franchises/{franchiseId}/players")
     public ResponseEntity<ApiResponse<List<FranchisePlayerItemResponse>>> getFranchisePlayers(
             @PathVariable UUID franchiseId
     ) {
         List<FranchisePlayerItemResponse> response = adminService.getFranchisePlayers(franchiseId);
         return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
+    @PostMapping("/franchises/{franchiseId}/players")
+    public ResponseEntity<ApiResponse<FranchisePlayerItemResponse>> addFranchisePlayer(
+            @PathVariable UUID franchiseId,
+            @Valid @RequestBody AddFranchisePlayerRequest request
+    ) {
+        FranchisePlayerItemResponse response = adminService.addFranchisePlayer(franchiseId, request);
+        return ResponseEntity.ok(ApiResponse.success("Player added silently to franchise by Super Admin", response));
     }
 
     @PutMapping("/franchises/{franchiseId}/purchases/{purchaseId}/replace")

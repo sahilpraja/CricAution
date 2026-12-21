@@ -1,5 +1,6 @@
 package com.dpl.service.impl;
 
+import com.dpl.dto.admin.AddFranchisePlayerRequest;
 import com.dpl.dto.admin.FranchisePlayerItemResponse;
 import com.dpl.dto.admin.ReplaceFranchisePlayerRequest;
 import com.dpl.entity.*;
@@ -142,5 +143,67 @@ class AdminServiceImplReplacePlayerTest {
         assertThrows(BadRequestException.class, () ->
                 adminService.replaceFranchisePlayer(franchiseId, purchaseId,
                         new ReplaceFranchisePlayerRequest(newPlayer.getId(), null)));
+    }
+
+    @Test
+    void addFranchisePlayerSucceedsAndOptionallyDeductsPurse() {
+        UUID leagueId = UUID.randomUUID();
+        UUID franchiseId = UUID.randomUUID();
+
+        League league = League.builder().id(leagueId).name("Test League").maxSquadSize(25).build();
+        Franchise franchise = Franchise.builder()
+                .id(franchiseId)
+                .league(league)
+                .name("Mumbai Masters")
+                .shortCode("MM")
+                .remainingPurseCr(new BigDecimal("50.00"))
+                .build();
+
+        Player player = Player.builder()
+                .id(UUID.randomUUID())
+                .fullName("Rinku Singh")
+                .playerRole(PlayerRole.BATTER)
+                .basePriceCr(new BigDecimal("2.00"))
+                .build();
+
+        when(franchiseRepository.findById(franchiseId)).thenReturn(Optional.of(franchise));
+        when(playerPurchaseRepository.countByFranchiseId(franchiseId)).thenReturn(10L);
+        when(playerRepository.findById(player.getId())).thenReturn(Optional.of(player));
+        when(playerPurchaseRepository.existsByLeagueIdAndPlayerId(leagueId, player.getId())).thenReturn(false);
+        when(playerPurchaseRepository.save(any(PlayerPurchase.class))).thenAnswer(inv -> {
+            PlayerPurchase p = inv.getArgument(0);
+            p.setId(UUID.randomUUID());
+            return p;
+        });
+
+        FranchisePlayerItemResponse response = adminService.addFranchisePlayer(
+                franchiseId,
+                AddFranchisePlayerRequest.builder()
+                        .playerId(player.getId())
+                        .purchasePriceCr(new BigDecimal("5.00"))
+                        .deductFromPurse(true)
+                        .build()
+        );
+
+        assertEquals("Rinku Singh", response.getPlayerName());
+        assertEquals(new BigDecimal("5.00"), response.getPurchasePriceCr());
+        assertEquals(new BigDecimal("45.00"), franchise.getRemainingPurseCr());
+        verify(franchiseRepository).save(franchise);
+    }
+
+    @Test
+    void addFranchisePlayerBlockedWhenSquadIsFull() {
+        UUID leagueId = UUID.randomUUID();
+        UUID franchiseId = UUID.randomUUID();
+
+        League league = League.builder().id(leagueId).name("Test League").maxSquadSize(25).build();
+        Franchise franchise = Franchise.builder().id(franchiseId).league(league).name("Team A").shortCode("TA").build();
+
+        when(franchiseRepository.findById(franchiseId)).thenReturn(Optional.of(franchise));
+        when(playerPurchaseRepository.countByFranchiseId(franchiseId)).thenReturn(25L);
+
+        assertThrows(BadRequestException.class, () ->
+                adminService.addFranchisePlayer(franchiseId,
+                        AddFranchisePlayerRequest.builder().playerId(UUID.randomUUID()).build()));
     }
 }

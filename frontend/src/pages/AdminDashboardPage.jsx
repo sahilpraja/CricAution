@@ -430,13 +430,13 @@ export const AdminDashboardPage = () => {
               </div>
               <div>
                 <div className="flex items-center gap-2">
-                  <h3 className="text-lg font-black text-white">Replace Franchise Player</h3>
+                  <h3 className="text-lg font-black text-white">Add or Replace Franchise Players</h3>
                   <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-black uppercase">
                     Admin Only
                   </span>
                 </div>
                 <p className="text-xs text-slate-400 mt-1">
-                  Silently swap any player belonging to any franchise directly from the Admin Panel without notifying the franchise owner or broadcasting to the auction room.
+                  Silently add new players (when squad is not full) or swap any existing player belonging to any franchise directly from the Admin Panel without notifying the franchise owner.
                 </p>
               </div>
             </div>
@@ -444,7 +444,7 @@ export const AdminDashboardPage = () => {
               to="/admin/squad-swap"
               className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black text-xs font-black transition flex items-center gap-1.5 shrink-0 self-start sm:self-center"
             >
-              <span>Replace Players →</span>
+              <span>Manage Squads →</span>
             </Link>
           </div>
         </div>

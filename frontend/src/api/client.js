@@ -333,8 +333,16 @@ export const adminAPI = {
     const res = await apiClient.delete(`/admin/leagues/${leagueId}`);
     return res.data;
   },
+  getAllPlayers: async () => {
+    const res = await apiClient.get('/admin/players/all');
+    return res.data;
+  },
   getFranchisePlayers: async (franchiseId) => {
     const res = await apiClient.get(`/admin/franchises/${franchiseId}/players`);
+    return res.data;
+  },
+  addFranchisePlayer: async (franchiseId, payload) => {
+    const res = await apiClient.post(`/admin/franchises/${franchiseId}/players`, payload);
     return res.data;
   },
   replaceFranchisePlayer: async (franchiseId, purchaseId, payload) => {

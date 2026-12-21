@@ -416,6 +416,15 @@ public class AdminServiceImpl implements AdminService {
 
     @Override
     @Transactional(readOnly = true)
+    public List<PlayerResponse> getAllPlayersForAdmin() {
+        return playerRepository.findAll().stream()
+                .sorted(Comparator.comparing(Player::getFullName, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)))
+                .map(this::toPlayerResponse)
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public List<FranchisePlayerItemResponse> getFranchisePlayers(UUID franchiseId) {
         Franchise franchise = franchiseRepository.findById(franchiseId)
                 .orElseThrow(() -> new ResourceNotFoundException("Franchise not found: " + franchiseId));
@@ -423,6 +432,56 @@ public class AdminServiceImpl implements AdminService {
         return playerPurchaseRepository.findByFranchiseIdOrderByPurchasedAtDesc(franchise.getId()).stream()
                 .map(this::toFranchisePlayerItemResponse)
                 .collect(Collectors.toList());
+    }
+
+    @Override
+    @Transactional
+    public FranchisePlayerItemResponse addFranchisePlayer(UUID franchiseId, AddFranchisePlayerRequest request) {
+        Franchise franchise = franchiseRepository.findById(franchiseId)
+                .orElseThrow(() -> new ResourceNotFoundException("Franchise not found: " + franchiseId));
+
+        League league = franchise.getLeague();
+        int maxSquadSize = league.getMaxSquadSize() != null ? league.getMaxSquadSize() : 25;
+        long currentSquadCount = playerPurchaseRepository.countByFranchiseId(franchise.getId());
+        if (currentSquadCount >= maxSquadSize) {
+            throw new BadRequestException(
+                    "Franchise squad is already full (" + currentSquadCount + "/" + maxSquadSize + " players).");
+        }
+
+        Player player = playerRepository.findById(request.getPlayerId())
+                .orElseThrow(() -> new ResourceNotFoundException("Player not found: " + request.getPlayerId()));
+
+        if (playerPurchaseRepository.existsByLeagueIdAndPlayerId(league.getId(), player.getId())) {
+            throw new BadRequestException(
+                    "Player '" + player.getFullName() + "' is already owned by a franchise in this league.");
+        }
+
+        java.math.BigDecimal price = request.getPurchasePriceCr() != null
+                ? request.getPurchasePriceCr()
+                : (player.getBasePriceCr() != null ? player.getBasePriceCr() : java.math.BigDecimal.ZERO);
+
+        if (Boolean.TRUE.equals(request.getDeductFromPurse())) {
+            if (franchise.getRemainingPurseCr().compareTo(price) < 0) {
+                throw new BadRequestException(
+                        "Insufficient purse! Remaining purse: ₹" + franchise.getRemainingPurseCr() + " Cr");
+            }
+            franchise.setRemainingPurseCr(franchise.getRemainingPurseCr().subtract(price));
+            franchiseRepository.save(franchise);
+        }
+
+        PlayerPurchase purchase = PlayerPurchase.builder()
+                .league(league)
+                .franchise(franchise)
+                .player(player)
+                .purchasePriceCr(price)
+                .build();
+
+        PlayerPurchase saved = playerPurchaseRepository.save(purchase);
+        log.info("Super Admin silently added '{}' to franchise '{}' ({}) at ₹{} Cr (deductPurse={})",
+                player.getFullName(), franchise.getName(), franchise.getShortCode(), price,
+                Boolean.TRUE.equals(request.getDeductFromPurse()));
+
+        return toFranchisePlayerItemResponse(saved);
     }
 
     @Override
