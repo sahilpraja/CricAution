@@ -172,6 +172,10 @@ export const auctionAPI = {
     const res = await apiClient.post(`/auctions/${leagueId}/lots/${lotId}/opt-out`);
     return res.data;
   },
+  skip: async (leagueId, lotId) => {
+    const res = await apiClient.post(`/auctions/${leagueId}/lots/${lotId}/skip`);
+    return res.data;
+  },
 };
 
 export const squadAPI = {

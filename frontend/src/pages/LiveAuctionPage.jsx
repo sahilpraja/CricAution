@@ -29,6 +29,7 @@ import {
   Gavel,
   Trash2,
   AlertTriangle,
+  SkipForward,
 } from 'lucide-react';
 
 export const LiveAuctionPage = () => {
@@ -41,6 +42,8 @@ export const LiveAuctionPage = () => {
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [deletingAuction, setDeletingAuction] = useState(false);
   const [secondsRemaining, setSecondsRemaining] = useState(20);
+  const [autoNextSeconds, setAutoNextSeconds] = useState(null);
+  const [skipping, setSkipping] = useState(false);
   const [history, setHistory] = useState([]);
   const [activeTab, setActiveTab] = useState('bids'); // 'bids' or 'history'
   const [mobileSection, setMobileSection] = useState('auction'); // 'auction' | 'purses' | 'feed'
@@ -134,6 +137,7 @@ export const LiveAuctionPage = () => {
     if (newState?.timerSecondsRemaining !== undefined) {
       setSecondsRemaining(newState.timerSecondsRemaining);
     }
+    setAutoNextSeconds(newState?.autoNextSecondsRemaining ?? null);
     if (message) {
       setActionMessage(message);
       setTimeout(() => setActionMessage(null), 4000);
@@ -149,7 +153,12 @@ export const LiveAuctionPage = () => {
     }
   }, [playSound]);
 
-  const handleTimerTick = useCallback((seconds) => {
+  const handleTimerTick = useCallback((seconds, eventType) => {
+    if (eventType === 'AUTO_NEXT_TICK') {
+      setAutoNextSeconds(seconds);
+      return;
+    }
+    setAutoNextSeconds(null);
     setSecondsRemaining(seconds);
     if (seconds <= 5 && seconds > 0) {
       playSound('tick');
@@ -168,6 +177,7 @@ export const LiveAuctionPage = () => {
       if (res.success && res.data) {
         setAuctionState(res.data);
         setSecondsRemaining(res.data.timerSecondsRemaining || 20);
+        setAutoNextSeconds(res.data.autoNextSecondsRemaining ?? null);
       }
       if (leagueRes?.success && leagueRes.data) {
         setLeagueDetails(leagueRes.data);
@@ -330,6 +340,26 @@ export const LiveAuctionPage = () => {
       setErrorMessage(err.response?.data?.message || err.message);
     } finally {
       setOptingOut(false);
+    }
+  };
+
+  const handleSkipPlayer = async () => {
+    if (!auctionState?.currentLot?.lotId) return;
+    setSkipping(true);
+    setErrorMessage(null);
+    try {
+      const res = await auctionAPI.skip(leagueId, auctionState.currentLot.lotId);
+      if (res.success) {
+        setAuctionState(res.data);
+        if (res.data?.timerSecondsRemaining !== undefined) {
+          setSecondsRemaining(res.data.timerSecondsRemaining);
+        }
+        fetchHistory();
+      }
+    } catch (err) {
+      setErrorMessage(err.response?.data?.message || err.message);
+    } finally {
+      setSkipping(false);
     }
   };
 
@@ -701,9 +731,9 @@ export const LiveAuctionPage = () => {
                     </button>
                   </form>
 
-                  {/* Opt-Out / Drop Out Action */}
-                  {myFranchise && (
-                    <div className="flex items-center justify-center pt-1">
+                  {/* Opt-Out / Drop Out & Skip Player Actions */}
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                    {myFranchise && (
                       <button
                         type="button"
                         onClick={handleOptOut}
@@ -726,8 +756,19 @@ export const LiveAuctionPage = () => {
                               : optingOut ? 'Passing...' : 'Pass / Opt Out'}
                         </span>
                       </button>
-                    </div>
-                  )}
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={handleSkipPlayer}
+                      disabled={skipping}
+                      className="px-4 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-amber-300 text-xs font-bold flex items-center gap-1.5 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                      title="Skip this player (marks unsold) and bring up the next player immediately"
+                    >
+                      <SkipForward className="w-3.5 h-3.5" />
+                      <span>{skipping ? 'Skipping...' : 'Skip Player'}</span>
+                    </button>
+                  </div>
 
                   {isMyFranchiseLeading && (
                     <p className="text-xs text-emerald-400 font-semibold flex items-center justify-center gap-1">
@@ -765,9 +806,15 @@ export const LiveAuctionPage = () => {
                   <Gavel className="w-8 h-8" />
                 </div>
                 <div>
-                  <h3 className="text-xl font-bold text-white">Auction Block is Empty</h3>
+                  <h3 className="text-xl font-bold text-white">
+                    {autoNextSeconds !== null && autoNextSeconds > 0
+                      ? `Next Player in ${autoNextSeconds}s...`
+                      : 'Auction Block is Empty'}
+                  </h3>
                   <p className="text-xs text-slate-400 max-w-sm mx-auto mt-1">
-                    Bring the next IPL player to the center stage to trigger the 20-second bidding countdown clock.
+                    {autoNextSeconds !== null && autoNextSeconds > 0
+                      ? 'The next shuffled player will automatically step onto the auction block shortly.'
+                      : 'Bring the next IPL player to the center stage to trigger the bidding countdown clock.'}
                   </p>
                 </div>
                 <div className="flex items-center justify-center space-x-3">

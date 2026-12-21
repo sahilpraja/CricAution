@@ -81,6 +81,15 @@ public class AuctionController {
         return ResponseEntity.ok(ApiResponse.success("Opted out of bidding for this player", state));
     }
 
+    @PostMapping("/{leagueId}/lots/{lotId}/skip")
+    public ResponseEntity<ApiResponse<AuctionStateResponse>> skipLot(
+            @PathVariable UUID leagueId,
+            @PathVariable UUID lotId,
+            @AuthenticationPrincipal CustomUserDetails userDetails) {
+        AuctionStateResponse state = auctionService.skipLot(leagueId, lotId, userDetails.getId());
+        return ResponseEntity.ok(ApiResponse.success("Player skipped", state));
+    }
+
     @PostMapping("/{leagueId}/re-auction/{lotId}")
     public ResponseEntity<ApiResponse<AuctionStateResponse>> reAuctionLot(
             @PathVariable UUID leagueId,

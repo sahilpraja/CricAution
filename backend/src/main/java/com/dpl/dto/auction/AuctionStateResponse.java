@@ -23,6 +23,7 @@ public class AuctionStateResponse {
     private UUID leagueId;
     private AuctionStatus status;
     private Integer timerSecondsRemaining;
+    private Integer autoNextSecondsRemaining;
     private Long totalLots;
     private Long soldLots;
     private Long unsoldLots;

@@ -46,7 +46,7 @@ export const useAuctionSocket = (leagueId, onStateUpdate, onTimerTick) => {
           try {
             const payload = JSON.parse(message.body);
             if (payload && payload.secondsRemaining !== undefined && onTimerTick) {
-              onTimerTick(payload.secondsRemaining);
+              onTimerTick(payload.secondsRemaining, payload.eventType);
             }
           } catch (e) {
             console.error('Failed to parse timer tick message', e);

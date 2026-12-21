@@ -47,10 +47,12 @@ public class AuctionServiceImpl implements AuctionService {
 
     private static final Object AUCTION_LOCK = new Object();
     private static final int MAX_ACTIVE_BIDDERS = 2;
+    private static final long AUTO_NEXT_DELAY_SECONDS = 4;
 
     private final Map<UUID, LinkedHashSet<UUID>> activeBiddersByLot = new ConcurrentHashMap<>();
     private final Map<UUID, Set<UUID>> optedOutByLot = new ConcurrentHashMap<>();
     private final Map<UUID, List<UUID>> shuffledOrderByAuction = new ConcurrentHashMap<>();
+    private final Map<UUID, Instant> nextAutoNominateAtByAuction = new ConcurrentHashMap<>();
 
     @Override
     @Transactional
@@ -83,6 +85,7 @@ public class AuctionServiceImpl implements AuctionService {
     public AuctionStateResponse pauseAuction(UUID leagueId, UUID userId) {
         synchronized (AUCTION_LOCK) {
             Auction auction = getOrCreateAuction(leagueId);
+            nextAutoNominateAtByAuction.remove(auction.getId());
             auction.setStatus(AuctionStatus.PAUSED);
             auctionRepository.save(auction);
 
@@ -141,6 +144,7 @@ public class AuctionServiceImpl implements AuctionService {
                     .build();
 
             AuctionLot savedLot = auctionLotRepository.save(lot);
+            nextAutoNominateAtByAuction.remove(auction.getId());
             auction.setCurrentLotId(savedLot.getId());
             auctionRepository.save(auction);
 
@@ -361,6 +365,46 @@ public class AuctionServiceImpl implements AuctionService {
 
     @Override
     @Transactional
+    public AuctionStateResponse skipLot(UUID leagueId, UUID lotId, UUID userId) {
+        synchronized (AUCTION_LOCK) {
+            Auction auction = getOrCreateAuction(leagueId);
+
+            if (auction.getCurrentLotId() == null || !auction.getCurrentLotId().equals(lotId)) {
+                throw new BadRequestException("This player lot is not currently on the auction block");
+            }
+
+            AuctionLot lot = auctionLotRepository.findById(lotId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Auction lot not found"));
+
+            if (lot.getStatus() != LotStatus.IN_AUCTION) {
+                throw new BadRequestException("This player lot is no longer open");
+            }
+
+            nextAutoNominateAtByAuction.remove(auction.getId());
+            activeBiddersByLot.remove(lotId);
+            optedOutByLot.remove(lotId);
+
+            lot.setStatus(LotStatus.UNSOLD);
+            lot.setWinningFranchise(null);
+            auctionLotRepository.save(lot);
+
+            auction.setCurrentLotId(null);
+            auctionRepository.save(auction);
+
+            String skipMessage = lot.getPlayer().getFullName() + " skipped.";
+            broadcastAuctionUpdate(leagueId, "PLAYER_UNSOLD", skipMessage, buildAuctionStateResponse(auction));
+
+            try {
+                return nominateNextAvailablePlayer(leagueId, userId);
+            } catch (BadRequestException ex) {
+                log.info("No more players left to nominate after skipping {}", lot.getPlayer().getFullName());
+                return buildAuctionStateResponse(auction);
+            }
+        }
+    }
+
+    @Override
+    @Transactional
     public AuctionStateResponse reAuctionLot(UUID leagueId, UUID lotId, UUID userId) {
         synchronized (AUCTION_LOCK) {
             Auction auction = getOrCreateAuction(leagueId);
@@ -412,6 +456,7 @@ public class AuctionServiceImpl implements AuctionService {
                 }
             }
 
+            nextAutoNominateAtByAuction.remove(auction.getId());
             activeBiddersByLot.remove(lot.getId());
             optedOutByLot.remove(lot.getId());
 
@@ -465,26 +510,47 @@ public class AuctionServiceImpl implements AuctionService {
     @Transactional
     public void processTimerTick() {
         List<Auction> activeAuctions = auctionRepository.findAll().stream()
-                .filter(a -> a.getStatus() == AuctionStatus.IN_PROGRESS && a.getCurrentLotId() != null)
+                .filter(a -> a.getStatus() == AuctionStatus.IN_PROGRESS)
                 .toList();
 
         for (Auction auction : activeAuctions) {
             synchronized (AUCTION_LOCK) {
-                Optional<AuctionLot> lotOpt = auctionLotRepository.findById(auction.getCurrentLotId());
-                if (lotOpt.isEmpty() || lotOpt.get().getStatus() != LotStatus.IN_AUCTION) {
-                    continue;
-                }
-
-                AuctionLot lot = lotOpt.get();
                 Instant now = Instant.now();
 
-                if (lot.getTimerExpiresAt() != null && now.isAfter(lot.getTimerExpiresAt())) {
-                    // Timer expired: Settle lot
-                    settleLot(auction, lot);
-                } else if (lot.getTimerExpiresAt() != null) {
-                    // Send lightweight countdown tick
-                    long secondsRemaining = Math.max(0, Duration.between(now, lot.getTimerExpiresAt()).getSeconds());
-                    broadcastTimerTick(auction.getLeague().getId(), (int) secondsRemaining);
+                if (auction.getCurrentLotId() != null) {
+                    Optional<AuctionLot> lotOpt = auctionLotRepository.findById(auction.getCurrentLotId());
+                    if (lotOpt.isEmpty() || lotOpt.get().getStatus() != LotStatus.IN_AUCTION) {
+                        continue;
+                    }
+
+                    AuctionLot lot = lotOpt.get();
+                    if (lot.getTimerExpiresAt() != null && now.isAfter(lot.getTimerExpiresAt())) {
+                        // Timer expired: Settle lot (schedules next player within 5s)
+                        settleLot(auction, lot);
+                    } else if (lot.getTimerExpiresAt() != null) {
+                        // Send lightweight countdown tick
+                        long secondsRemaining = Math.max(0, Duration.between(now, lot.getTimerExpiresAt()).getSeconds());
+                        broadcastTimerTick(auction.getLeague().getId(), (int) secondsRemaining);
+                    }
+                } else {
+                    Instant autoNextAt = nextAutoNominateAtByAuction.get(auction.getId());
+                    if (autoNextAt != null) {
+                        if (!now.isBefore(autoNextAt)) {
+                            nextAutoNominateAtByAuction.remove(auction.getId());
+                            try {
+                                nominateNextAvailablePlayer(auction.getLeague().getId(), null);
+                            } catch (BadRequestException ex) {
+                                log.info("Auction {} pool exhausted; stopping auto-nominate", auction.getId());
+                            }
+                        } else {
+                            long secondsLeft = Math.max(1, Duration.between(now, autoNextAt).getSeconds() + 1);
+                            Map<String, Object> tick = Map.of(
+                                    "eventType", "AUTO_NEXT_TICK",
+                                    "secondsRemaining", (int) secondsLeft);
+                            messagingTemplate.convertAndSend(
+                                    "/topic/league/" + auction.getLeague().getId() + "/auction/tick", tick);
+                        }
+                    }
                 }
             }
         }
@@ -515,6 +581,7 @@ public class AuctionServiceImpl implements AuctionService {
 
             auction.setCurrentLotId(null);
             auctionRepository.save(auction);
+            nextAutoNominateAtByAuction.put(auction.getId(), Instant.now().plusSeconds(AUTO_NEXT_DELAY_SECONDS));
 
             AuctionStateResponse state = buildAuctionStateResponse(auction);
             String message = "SOLD! " + lot.getPlayer().getFullName() + " bought by " + buyer.getName() + " for ₹"
@@ -528,6 +595,7 @@ public class AuctionServiceImpl implements AuctionService {
 
             auction.setCurrentLotId(null);
             auctionRepository.save(auction);
+            nextAutoNominateAtByAuction.put(auction.getId(), Instant.now().plusSeconds(AUTO_NEXT_DELAY_SECONDS));
 
             AuctionStateResponse state = buildAuctionStateResponse(auction);
             String message = lot.getPlayer().getFullName() + " went UNSOLD.";
@@ -678,6 +746,15 @@ public class AuctionServiceImpl implements AuctionService {
                     (int) Duration.between(Instant.now(), currentLotDTO.getTimerExpiresAt()).getSeconds());
         }
 
+        Integer autoNextSecondsRemaining = null;
+        if (currentLotDTO == null && auction.getStatus() == AuctionStatus.IN_PROGRESS) {
+            Instant autoNextAt = nextAutoNominateAtByAuction.get(auction.getId());
+            if (autoNextAt != null) {
+                long diff = Duration.between(Instant.now(), autoNextAt).getSeconds();
+                autoNextSecondsRemaining = Math.max(0, (int) (diff + 1));
+            }
+        }
+
         long totalLots = auctionLotRepository.countByAuctionId(auction.getId());
         long soldLots = auctionLotRepository.countByAuctionIdAndStatus(auction.getId(), LotStatus.SOLD);
         long unsoldLots = auctionLotRepository.countByAuctionIdAndStatus(auction.getId(), LotStatus.UNSOLD);
@@ -687,6 +764,7 @@ public class AuctionServiceImpl implements AuctionService {
                 .leagueId(leagueId)
                 .status(auction.getStatus())
                 .timerSecondsRemaining(secondsRemaining)
+                .autoNextSecondsRemaining(autoNextSecondsRemaining)
                 .totalLots(totalLots)
                 .soldLots(soldLots)
                 .unsoldLots(unsoldLots)
@@ -725,6 +803,7 @@ public class AuctionServiceImpl implements AuctionService {
             auctionSelectedPlayerRepository.deleteByAuctionId(auctionId);
             auctionSelectedPlayerRepository.flush();
             shuffledOrderByAuction.remove(auctionId);
+            nextAutoNominateAtByAuction.remove(auctionId);
 
             auctionRepository.delete(auction);
             auctionRepository.flush();
