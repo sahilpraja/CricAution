@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
-import { leagueAPI } from '../api/client';
-import { Trophy, X, Shield, ArrowRight, AlertCircle, Clock, Users, Wallet, Copy, Check, Sparkles, Share2 } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { leagueAPI, playerAPI } from '../api/client';
+import { Trophy, X, Shield, ArrowRight, AlertCircle, Clock, Users, Wallet, Copy, Check, Sparkles, Shuffle } from 'lucide-react';
 
 export const CreateLeagueModal = ({ isOpen, onClose, onLeagueCreated }) => {
   const [formData, setFormData] = useState({
@@ -12,6 +12,7 @@ export const CreateLeagueModal = ({ isOpen, onClose, onLeagueCreated }) => {
     minSquadSize: 18,
     maxSquadSize: 25,
     auctionTimerSeconds: 20,
+    auctionPlayerCount: null, // null = All players
     franchiseName: '',
     franchiseShortCode: '',
   });
@@ -20,11 +21,28 @@ export const CreateLeagueModal = ({ isOpen, onClose, onLeagueCreated }) => {
   const [customMaxMembers, setCustomMaxMembers] = useState(false);
   const [customTimer, setCustomTimer] = useState(false);
   const [customPurse, setCustomPurse] = useState(false);
+  const [customPlayerCount, setCustomPlayerCount] = useState(false);
+  const [totalAvailablePlayers, setTotalAvailablePlayers] = useState(null);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [createdLeague, setCreatedLeague] = useState(null);
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    playerAPI.getPlayers({ size: 1 })
+      .then((res) => {
+        if (active && res?.success && res?.data?.totalElements != null) {
+          setTotalAvailablePlayers(res.data.totalElements);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -55,6 +73,11 @@ export const CreateLeagueModal = ({ isOpen, onClose, onLeagueCreated }) => {
     setFormData((prev) => ({ ...prev, purseAmountCr: val }));
   };
 
+  const handlePresetPlayerCount = (val) => {
+    setCustomPlayerCount(false);
+    setFormData((prev) => ({ ...prev, auctionPlayerCount: val }));
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setLoading(true);
@@ -66,8 +89,26 @@ export const CreateLeagueModal = ({ isOpen, onClose, onLeagueCreated }) => {
       return;
     }
 
+    if (formData.auctionPlayerCount !== null && formData.auctionPlayerCount !== undefined) {
+      const count = Number(formData.auctionPlayerCount);
+      if (isNaN(count) || count < 1) {
+        setError('Auction player count must be at least 1.');
+        setLoading(false);
+        return;
+      }
+      if (totalAvailablePlayers && count > totalAvailablePlayers) {
+        setError(`Auction player count (${count}) cannot exceed total available players (${totalAvailablePlayers}).`);
+        setLoading(false);
+        return;
+      }
+    }
+
     try {
-      const res = await leagueAPI.createLeague(formData);
+      const payload = {
+        ...formData,
+        auctionPlayerCount: formData.auctionPlayerCount ? Number(formData.auctionPlayerCount) : null,
+      };
+      const res = await leagueAPI.createLeague(payload);
       if (res.success && res.data) {
         setCreatedLeague(res.data);
       }
@@ -392,6 +433,89 @@ export const CreateLeagueModal = ({ isOpen, onClose, onLeagueCreated }) => {
                   />
                 )}
               </div>
+            </div>
+
+            {/* Auction Player Pool Selection */}
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                  <Shuffle className="w-3.5 h-3.5 text-purple-400" />
+                  Auction Player Pool
+                </label>
+                <span className="text-xs font-bold font-mono text-purple-300">
+                  {formData.auctionPlayerCount == null
+                    ? `All${totalAvailablePlayers ? ` (${totalAvailablePlayers})` : ''}`
+                    : `${formData.auctionPlayerCount} Players`}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => handlePresetPlayerCount(null)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                    !customPlayerCount && formData.auctionPlayerCount == null
+                      ? 'bg-purple-600 text-white shadow-md shadow-purple-600/30 border border-purple-500'
+                      : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
+                  }`}
+                >
+                  All{totalAvailablePlayers ? ` (${totalAvailablePlayers})` : ''}
+                </button>
+                {[100, 150, 200]
+                  .filter((num) => !totalAvailablePlayers || num < totalAvailablePlayers)
+                  .map((num) => (
+                    <button
+                      key={num}
+                      type="button"
+                      onClick={() => handlePresetPlayerCount(num)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                        !customPlayerCount && formData.auctionPlayerCount === num
+                          ? 'bg-purple-600 text-white shadow-md shadow-purple-600/30 border border-purple-500'
+                          : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
+                      }`}
+                    >
+                      {num} Players
+                    </button>
+                  ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomPlayerCount(true);
+                    if (formData.auctionPlayerCount == null) {
+                      setFormData((prev) => ({
+                        ...prev,
+                        auctionPlayerCount: totalAvailablePlayers ? Math.min(100, totalAvailablePlayers) : 100,
+                      }));
+                    }
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                    customPlayerCount
+                      ? 'bg-purple-600 text-white border border-purple-500'
+                      : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
+                  }`}
+                >
+                  Custom
+                </button>
+              </div>
+              {customPlayerCount && (
+                <input
+                  type="number"
+                  min="1"
+                  max={totalAvailablePlayers || 500}
+                  value={formData.auctionPlayerCount ?? ''}
+                  onChange={(e) => {
+                    const val = e.target.value === '' ? null : parseInt(e.target.value, 10);
+                    setFormData((prev) => ({
+                      ...prev,
+                      auctionPlayerCount: isNaN(val) ? null : val,
+                    }));
+                  }}
+                  className="mt-2 w-full px-3 py-1.5 bg-slate-900 border border-purple-500/50 rounded-lg text-sm text-white font-mono"
+                  placeholder={`Enter player count (1-${totalAvailablePlayers || 500})`}
+                />
+              )}
+              <p className="mt-1.5 text-[11px] text-slate-500">
+                Selected players are randomly shuffled before the auction begins.
+              </p>
             </div>
 
             {/* F. Your Custom Franchise */}

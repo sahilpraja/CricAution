@@ -57,6 +57,9 @@ public class League {
     @Builder.Default
     private Integer auctionTimerSeconds = 20;
 
+    @Column(name = "auction_player_count")
+    private Integer auctionPlayerCount;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 30)
     @Builder.Default

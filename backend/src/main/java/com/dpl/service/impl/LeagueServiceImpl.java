@@ -64,6 +64,7 @@ public class LeagueServiceImpl implements LeagueService {
                 .minSquadSize(request.getMinSquadSize())
                 .maxSquadSize(request.getMaxSquadSize())
                 .auctionTimerSeconds(request.getAuctionTimerSeconds())
+                .auctionPlayerCount(request.getAuctionPlayerCount())
                 .status(LeagueStatus.DRAFT)
                 .createdBy(creator)
                 .build();
@@ -271,6 +272,7 @@ public class LeagueServiceImpl implements LeagueService {
                 .minSquadSize(league.getMinSquadSize())
                 .maxSquadSize(league.getMaxSquadSize())
                 .auctionTimerSeconds(league.getAuctionTimerSeconds())
+                .auctionPlayerCount(league.getAuctionPlayerCount())
                 .status(league.getStatus())
                 .createdById(league.getCreatedBy() != null ? league.getCreatedBy().getId() : null)
                 .createdByUsername(league.getCreatedBy() != null ? league.getCreatedBy().getUsername() : null)

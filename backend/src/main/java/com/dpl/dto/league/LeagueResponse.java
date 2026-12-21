@@ -27,6 +27,7 @@ public class LeagueResponse {
     private Integer minSquadSize;
     private Integer maxSquadSize;
     private Integer auctionTimerSeconds;
+    private Integer auctionPlayerCount;
     private LeagueStatus status;
     private UUID createdById;
     private String createdByUsername;

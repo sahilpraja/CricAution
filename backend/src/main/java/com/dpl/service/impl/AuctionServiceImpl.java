@@ -50,6 +50,7 @@ public class AuctionServiceImpl implements AuctionService {
 
     private final Map<UUID, LinkedHashSet<UUID>> activeBiddersByLot = new ConcurrentHashMap<>();
     private final Map<UUID, Set<UUID>> optedOutByLot = new ConcurrentHashMap<>();
+    private final Map<UUID, List<UUID>> shuffledOrderByAuction = new ConcurrentHashMap<>();
 
     @Override
     @Transactional
@@ -63,11 +64,16 @@ public class AuctionServiceImpl implements AuctionService {
     public AuctionStateResponse startAuction(UUID leagueId, UUID userId) {
         synchronized (AUCTION_LOCK) {
             Auction auction = getOrCreateAuction(leagueId);
+            boolean firstStart = auction.getStatus() == AuctionStatus.NOT_STARTED;
             auction.setStatus(AuctionStatus.IN_PROGRESS);
             auctionRepository.save(auction);
 
+            if (firstStart || !shuffledOrderByAuction.containsKey(auction.getId())) {
+                shuffleAuctionPoolOrder(auction);
+            }
+
             AuctionStateResponse state = buildAuctionStateResponse(auction);
-            broadcastAuctionUpdate(leagueId, "AUCTION_STARTED", "Live auction has commenced!", state);
+            broadcastAuctionUpdate(leagueId, "AUCTION_STARTED", "Live auction has commenced! Player order shuffled.", state);
             return state;
         }
     }
@@ -164,14 +170,33 @@ public class AuctionServiceImpl implements AuctionService {
             List<AuctionSelectedPlayer> selectedPlayers = auctionSelectedPlayerRepository
                     .findByAuctionId(auction.getId());
             List<Player> candidatePool = selectedPlayers.isEmpty()
-                    ? playerRepository.findByIsActiveTrue()
-                    : selectedPlayers.stream().map(AuctionSelectedPlayer::getPlayer).collect(Collectors.toList());
+                    ? new ArrayList<>(playerRepository.findByIsActiveTrue())
+                    : selectedPlayers.stream().map(AuctionSelectedPlayer::getPlayer).collect(Collectors.toCollection(ArrayList::new));
 
-            Player nextPlayer = candidatePool.stream()
+            Map<UUID, Player> candidateMap = candidatePool.stream()
                     .filter(p -> !excludedPlayerIds.contains(p.getId()))
+                    .collect(Collectors.toMap(Player::getId, p -> p, (a, b) -> a));
+
+            if (candidateMap.isEmpty()) {
+                throw new BadRequestException(
+                        "All participating players in this auction pool have been nominated!");
+            }
+
+            List<UUID> shuffledOrder = shuffledOrderByAuction.computeIfAbsent(auction.getId(), id -> {
+                List<UUID> ids = new ArrayList<>(candidatePool.stream().map(Player::getId).toList());
+                Collections.shuffle(ids);
+                return ids;
+            });
+
+            Player nextPlayer = shuffledOrder.stream()
+                    .map(candidateMap::get)
+                    .filter(Objects::nonNull)
                     .findFirst()
-                    .orElseThrow(() -> new BadRequestException(
-                            "All participating players in this auction pool have been nominated!"));
+                    .orElseGet(() -> {
+                        List<Player> remaining = new ArrayList<>(candidateMap.values());
+                        Collections.shuffle(remaining);
+                        return remaining.get(0);
+                    });
 
             return nominatePlayer(leagueId, new NominatePlayerRequest(nextPlayer.getId()), userId);
         }
@@ -487,8 +512,49 @@ public class AuctionServiceImpl implements AuctionService {
                     .status(AuctionStatus.NOT_STARTED)
                     .timerSeconds(league.getAuctionTimerSeconds() != null ? league.getAuctionTimerSeconds() : 20)
                     .build();
-            return auctionRepository.save(newAuction);
+            Auction savedAuction = auctionRepository.save(newAuction);
+            initializeShuffledPool(savedAuction, league);
+            return savedAuction;
         });
+    }
+
+    private void initializeShuffledPool(Auction auction, League league) {
+        List<Player> activePlayers = new ArrayList<>(playerRepository.findByIsActiveTrue());
+        if (activePlayers.isEmpty()) {
+            return;
+        }
+        Collections.shuffle(activePlayers);
+
+        Integer requestedCount = league.getAuctionPlayerCount();
+        List<Player> poolPlayers;
+        if (requestedCount != null && requestedCount > 0 && requestedCount < activePlayers.size()) {
+            poolPlayers = activePlayers.subList(0, requestedCount);
+            List<AuctionSelectedPlayer> selections = poolPlayers.stream()
+                    .map(p -> AuctionSelectedPlayer.builder()
+                            .auction(auction)
+                            .player(p)
+                            .build())
+                    .toList();
+            auctionSelectedPlayerRepository.saveAll(selections);
+            log.info("Initialized shuffled auction pool of {} players (out of {}) for league {}",
+                    poolPlayers.size(), activePlayers.size(), league.getId());
+        } else {
+            poolPlayers = activePlayers;
+            log.info("Initialized shuffled full auction pool of {} players for league {}",
+                    poolPlayers.size(), league.getId());
+        }
+
+        shuffledOrderByAuction.put(auction.getId(), poolPlayers.stream().map(Player::getId).toList());
+    }
+
+    private void shuffleAuctionPoolOrder(Auction auction) {
+        List<AuctionSelectedPlayer> selectedPlayers = auctionSelectedPlayerRepository.findByAuctionId(auction.getId());
+        List<UUID> playerIds = selectedPlayers.isEmpty()
+                ? new ArrayList<>(playerRepository.findByIsActiveTrue().stream().map(Player::getId).toList())
+                : new ArrayList<>(selectedPlayers.stream().map(sp -> sp.getPlayer().getId()).toList());
+        Collections.shuffle(playerIds);
+        shuffledOrderByAuction.put(auction.getId(), playerIds);
+        log.info("Shuffled {} players for auction {}", playerIds.size(), auction.getId());
     }
 
     private AuctionStateResponse buildAuctionStateResponse(Auction auction) {
@@ -614,6 +680,7 @@ public class AuctionServiceImpl implements AuctionService {
 
             auctionSelectedPlayerRepository.deleteByAuctionId(auctionId);
             auctionSelectedPlayerRepository.flush();
+            shuffledOrderByAuction.remove(auctionId);
 
             auctionRepository.delete(auction);
             auctionRepository.flush();

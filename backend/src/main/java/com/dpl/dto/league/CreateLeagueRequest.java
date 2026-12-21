@@ -51,6 +51,9 @@ public class CreateLeagueRequest {
     @Builder.Default
     private Integer auctionTimerSeconds = 20;
 
+    @Min(value = 1, message = "Auction player count must be at least 1")
+    private Integer auctionPlayerCount;
+
     // Creator's Custom Franchise details
     @NotBlank(message = "Franchise name is required")
     @Size(min = 3, max = 100, message = "Franchise name must be between 3 and 100 characters")
