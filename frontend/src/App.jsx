@@ -19,6 +19,7 @@ import { PointsHistoryPage } from './pages/PointsHistoryPage';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
 import { AdminPlayersPage } from './pages/AdminPlayersPage';
 import { AdminAuctionPage } from './pages/AdminAuctionPage';
+import { AdminSquadSwapPage } from './pages/AdminSquadSwapPage';
 
 export const App = () => {
   return (
@@ -144,6 +145,14 @@ export const App = () => {
                 element={
                   <AdminRoute>
                     <AdminAuctionPage />
+                  </AdminRoute>
+                }
+              />
+              <Route
+                path="/admin/squad-swap"
+                element={
+                  <AdminRoute>
+                    <AdminSquadSwapPage />
                   </AdminRoute>
                 }
               />

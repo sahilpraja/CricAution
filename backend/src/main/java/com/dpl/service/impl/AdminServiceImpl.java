@@ -414,6 +414,83 @@ public class AdminServiceImpl implements AdminService {
         log.info("Super Admin permanently deleted league '{}' ({})", name, leagueId);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public List<FranchisePlayerItemResponse> getFranchisePlayers(UUID franchiseId) {
+        Franchise franchise = franchiseRepository.findById(franchiseId)
+                .orElseThrow(() -> new ResourceNotFoundException("Franchise not found: " + franchiseId));
+
+        return playerPurchaseRepository.findByFranchiseIdOrderByPurchasedAtDesc(franchise.getId()).stream()
+                .map(this::toFranchisePlayerItemResponse)
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    @Transactional
+    public FranchisePlayerItemResponse replaceFranchisePlayer(
+            UUID franchiseId,
+            UUID purchaseId,
+            ReplaceFranchisePlayerRequest request
+    ) {
+        Franchise franchise = franchiseRepository.findById(franchiseId)
+                .orElseThrow(() -> new ResourceNotFoundException("Franchise not found: " + franchiseId));
+
+        PlayerPurchase purchase = playerPurchaseRepository.findById(purchaseId)
+                .orElseThrow(() -> new ResourceNotFoundException("Player purchase not found: " + purchaseId));
+
+        if (!purchase.getFranchise().getId().equals(franchise.getId())) {
+            throw new BadRequestException("This player purchase does not belong to the specified franchise.");
+        }
+
+        Player oldPlayer = purchase.getPlayer();
+        if (oldPlayer.getId().equals(request.getNewPlayerId())) {
+            throw new BadRequestException("Replacement player must be different from the current player.");
+        }
+
+        Player newPlayer = playerRepository.findById(request.getNewPlayerId())
+                .orElseThrow(() -> new ResourceNotFoundException("Replacement player not found: " + request.getNewPlayerId()));
+
+        UUID leagueId = franchise.getLeague().getId();
+        if (playerPurchaseRepository.existsByLeagueIdAndPlayerId(leagueId, newPlayer.getId())) {
+            throw new BadRequestException(
+                    "Player '" + newPlayer.getFullName() + "' is already owned by another franchise in this league.");
+        }
+
+        // Silent update: no WebSocket broadcast or user notification emitted
+        purchase.setPlayer(newPlayer);
+
+        if (request.getNewPurchasePriceCr() != null) {
+            java.math.BigDecimal oldPrice = purchase.getPurchasePriceCr();
+            java.math.BigDecimal newPrice = request.getNewPurchasePriceCr();
+            java.math.BigDecimal diff = oldPrice.subtract(newPrice);
+            franchise.setRemainingPurseCr(franchise.getRemainingPurseCr().add(diff));
+            franchiseRepository.save(franchise);
+            purchase.setPurchasePriceCr(newPrice);
+        }
+
+        PlayerPurchase saved = playerPurchaseRepository.save(purchase);
+        log.info("Super Admin silently replaced '{}' with '{}' in franchise '{}' ({})",
+                oldPlayer.getFullName(), newPlayer.getFullName(), franchise.getName(), franchise.getShortCode());
+
+        return toFranchisePlayerItemResponse(saved);
+    }
+
+    private FranchisePlayerItemResponse toFranchisePlayerItemResponse(PlayerPurchase p) {
+        return FranchisePlayerItemResponse.builder()
+                .purchaseId(p.getId())
+                .franchiseId(p.getFranchise().getId())
+                .franchiseName(p.getFranchise().getName())
+                .franchiseShortCode(p.getFranchise().getShortCode())
+                .playerId(p.getPlayer().getId())
+                .playerName(p.getPlayer().getFullName())
+                .playerRole(p.getPlayer().getPlayerRole() != null ? p.getPlayer().getPlayerRole().name() : null)
+                .iplTeam(p.getPlayer().getIplTeam())
+                .country(p.getPlayer().getCountry())
+                .purchasePriceCr(p.getPurchasePriceCr())
+                .imageUrl(p.getPlayer().getImageUrl())
+                .build();
+    }
+
     private FinalSeasonResultResponse toFinalSeasonResultResponse(FinalSeasonResult r) {
         return FinalSeasonResultResponse.builder()
                 .id(r.getId())

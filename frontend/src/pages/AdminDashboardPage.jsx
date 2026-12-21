@@ -21,6 +21,7 @@ import {
   CheckCircle2,
   Trash2,
   AlertTriangle,
+  ArrowLeftRight,
 } from 'lucide-react';
 import { adminAPI, leagueAPI } from '../api/client';
 
@@ -419,6 +420,33 @@ export const AdminDashboardPage = () => {
           >
             <span>Audit Points History →</span>
           </Link>
+        </div>
+        {/* Hub 4: Admin-Exclusive Silent Player Replacement */}
+        <div className="rounded-3xl bg-[#121829] border border-amber-500/30 p-6 flex flex-col justify-between shadow-xl space-y-4 hover:border-amber-500/60 transition md:col-span-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-4">
+              <div className="w-12 h-12 rounded-2xl bg-amber-500/20 text-amber-400 border border-amber-500/40 flex items-center justify-center shrink-0">
+                <ArrowLeftRight className="w-6 h-6" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-lg font-black text-white">Replace Franchise Player</h3>
+                  <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-black uppercase">
+                    Admin Only
+                  </span>
+                </div>
+                <p className="text-xs text-slate-400 mt-1">
+                  Silently swap any player belonging to any franchise directly from the Admin Panel without notifying the franchise owner or broadcasting to the auction room.
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/admin/squad-swap"
+              className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black text-xs font-black transition flex items-center gap-1.5 shrink-0 self-start sm:self-center"
+            >
+              <span>Replace Players →</span>
+            </Link>
+          </div>
         </div>
       </div>
 

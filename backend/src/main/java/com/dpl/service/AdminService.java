@@ -29,4 +29,6 @@ public interface AdminService {
     FinalSeasonResultResponse getFinalSeasonResults(UUID leagueId);
     List<LeagueResponse> getAllLeagues();
     void deleteLeague(UUID leagueId);
+    List<FranchisePlayerItemResponse> getFranchisePlayers(UUID franchiseId);
+    FranchisePlayerItemResponse replaceFranchisePlayer(UUID franchiseId, UUID purchaseId, ReplaceFranchisePlayerRequest request);
 }

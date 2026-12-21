@@ -1,0 +1,146 @@
+package com.dpl.service.impl;
+
+import com.dpl.dto.admin.FranchisePlayerItemResponse;
+import com.dpl.dto.admin.ReplaceFranchisePlayerRequest;
+import com.dpl.entity.*;
+import com.dpl.enums.PlayerRole;
+import com.dpl.exception.BadRequestException;
+import com.dpl.repository.*;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.math.BigDecimal;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+class AdminServiceImplReplacePlayerTest {
+
+    @Mock private UserRepository userRepository;
+    @Mock private LeagueRepository leagueRepository;
+    @Mock private LeagueMemberRepository leagueMemberRepository;
+    @Mock private FranchiseRepository franchiseRepository;
+    @Mock private PlayerRepository playerRepository;
+    @Mock private AuctionRepository auctionRepository;
+    @Mock private AuctionSelectedPlayerRepository auctionSelectedPlayerRepository;
+    @Mock private AuctionLotRepository auctionLotRepository;
+    @Mock private PlayerPurchaseRepository playerPurchaseRepository;
+    @Mock private PlayerDailyPointRepository playerDailyPointRepository;
+    @Mock private FinalSeasonResultRepository finalSeasonResultRepository;
+
+    @InjectMocks
+    private AdminServiceImpl adminService;
+
+    @Test
+    void silentReplaceKeepsPurseAndPriceWhenNewPriceOmitted() {
+        UUID leagueId = UUID.randomUUID();
+        UUID franchiseId = UUID.randomUUID();
+        UUID purchaseId = UUID.randomUUID();
+
+        League league = League.builder().id(leagueId).name("Test League").build();
+        Franchise franchise = Franchise.builder()
+                .id(franchiseId)
+                .league(league)
+                .name("Mumbai Masters")
+                .shortCode("MM")
+                .remainingPurseCr(new BigDecimal("80.00"))
+                .build();
+
+        Player oldPlayer = Player.builder().id(UUID.randomUUID()).fullName("Old Player").playerRole(PlayerRole.BATTER).build();
+        Player newPlayer = Player.builder().id(UUID.randomUUID()).fullName("New Player").playerRole(PlayerRole.ALL_ROUNDER).build();
+
+        PlayerPurchase purchase = PlayerPurchase.builder()
+                .id(purchaseId)
+                .league(league)
+                .franchise(franchise)
+                .player(oldPlayer)
+                .purchasePriceCr(new BigDecimal("10.00"))
+                .build();
+
+        when(franchiseRepository.findById(franchiseId)).thenReturn(Optional.of(franchise));
+        when(playerPurchaseRepository.findById(purchaseId)).thenReturn(Optional.of(purchase));
+        when(playerRepository.findById(newPlayer.getId())).thenReturn(Optional.of(newPlayer));
+        when(playerPurchaseRepository.existsByLeagueIdAndPlayerId(leagueId, newPlayer.getId())).thenReturn(false);
+        when(playerPurchaseRepository.save(any(PlayerPurchase.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        FranchisePlayerItemResponse response = adminService.replaceFranchisePlayer(
+                franchiseId, purchaseId, new ReplaceFranchisePlayerRequest(newPlayer.getId(), null));
+
+        assertEquals(newPlayer.getId(), response.getPlayerId());
+        assertEquals("New Player", response.getPlayerName());
+        assertEquals(new BigDecimal("10.00"), response.getPurchasePriceCr());
+        assertEquals(new BigDecimal("80.00"), franchise.getRemainingPurseCr());
+        verify(franchiseRepository, never()).save(any());
+    }
+
+    @Test
+    void silentReplaceWithNewPriceAdjustsPurse() {
+        UUID leagueId = UUID.randomUUID();
+        UUID franchiseId = UUID.randomUUID();
+        UUID purchaseId = UUID.randomUUID();
+
+        League league = League.builder().id(leagueId).name("Test League").build();
+        Franchise franchise = Franchise.builder()
+                .id(franchiseId)
+                .league(league)
+                .name("Mumbai Masters")
+                .shortCode("MM")
+                .remainingPurseCr(new BigDecimal("80.00"))
+                .build();
+
+        Player oldPlayer = Player.builder().id(UUID.randomUUID()).fullName("Old Player").playerRole(PlayerRole.BATTER).build();
+        Player newPlayer = Player.builder().id(UUID.randomUUID()).fullName("New Player").playerRole(PlayerRole.BOWLER).build();
+
+        PlayerPurchase purchase = PlayerPurchase.builder()
+                .id(purchaseId)
+                .league(league)
+                .franchise(franchise)
+                .player(oldPlayer)
+                .purchasePriceCr(new BigDecimal("10.00"))
+                .build();
+
+        when(franchiseRepository.findById(franchiseId)).thenReturn(Optional.of(franchise));
+        when(playerPurchaseRepository.findById(purchaseId)).thenReturn(Optional.of(purchase));
+        when(playerRepository.findById(newPlayer.getId())).thenReturn(Optional.of(newPlayer));
+        when(playerPurchaseRepository.existsByLeagueIdAndPlayerId(leagueId, newPlayer.getId())).thenReturn(false);
+        when(playerPurchaseRepository.save(any(PlayerPurchase.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        FranchisePlayerItemResponse response = adminService.replaceFranchisePlayer(
+                franchiseId, purchaseId, new ReplaceFranchisePlayerRequest(newPlayer.getId(), new BigDecimal("7.50")));
+
+        assertEquals(new BigDecimal("7.50"), response.getPurchasePriceCr());
+        assertEquals(new BigDecimal("82.50"), franchise.getRemainingPurseCr());
+        verify(franchiseRepository).save(franchise);
+    }
+
+    @Test
+    void replaceBlockedIfReplacementPlayerAlreadyOwnedInLeague() {
+        UUID leagueId = UUID.randomUUID();
+        UUID franchiseId = UUID.randomUUID();
+        UUID purchaseId = UUID.randomUUID();
+
+        League league = League.builder().id(leagueId).name("Test League").build();
+        Franchise franchise = Franchise.builder().id(franchiseId).league(league).name("Team A").shortCode("TA").build();
+        Player oldPlayer = Player.builder().id(UUID.randomUUID()).fullName("Old Player").build();
+        Player newPlayer = Player.builder().id(UUID.randomUUID()).fullName("Taken Player").build();
+        PlayerPurchase purchase = PlayerPurchase.builder()
+                .id(purchaseId).league(league).franchise(franchise).player(oldPlayer)
+                .purchasePriceCr(new BigDecimal("5.00")).build();
+
+        when(franchiseRepository.findById(franchiseId)).thenReturn(Optional.of(franchise));
+        when(playerPurchaseRepository.findById(purchaseId)).thenReturn(Optional.of(purchase));
+        when(playerRepository.findById(newPlayer.getId())).thenReturn(Optional.of(newPlayer));
+        when(playerPurchaseRepository.existsByLeagueIdAndPlayerId(leagueId, newPlayer.getId())).thenReturn(true);
+
+        assertThrows(BadRequestException.class, () ->
+                adminService.replaceFranchisePlayer(franchiseId, purchaseId,
+                        new ReplaceFranchisePlayerRequest(newPlayer.getId(), null)));
+    }
+}
