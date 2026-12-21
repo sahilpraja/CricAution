@@ -333,7 +333,8 @@ export const LiveAuctionPage = () => {
   const isMyFranchiseOptedOut = Boolean(myFranchise && optedOutIds.includes(myFranchise.id));
   const isMyFranchiseActiveBidder = Boolean(myFranchise && activeBidderIds.includes(myFranchise.id));
   const isBidderSlotsFull = activeBidderIds.length >= maxActiveBidders;
-  const isBidBlockedByRule = isMyFranchiseLeading || isMyFranchiseOptedOut || (isBidderSlotsFull && !isMyFranchiseActiveBidder);
+  const canReEnterAfterOptOut = isMyFranchiseOptedOut && !isBidderSlotsFull && !isMyFranchiseLeading;
+  const isBidBlockedByRule = isMyFranchiseLeading || (isBidderSlotsFull && !isMyFranchiseActiveBidder);
 
   const getRoleBadge = (role) => {
     switch (role) {
@@ -725,10 +726,17 @@ export const LiveAuctionPage = () => {
                     </p>
                   )}
 
-                  {isMyFranchiseOptedOut && (
+                  {isMyFranchiseOptedOut && canReEnterAfterOptOut && (
+                    <p className="text-xs text-emerald-300 font-semibold flex items-center justify-center gap-1">
+                      <AlertCircle className="w-3.5 h-3.5" />
+                      You dropped out, but a slot is open — place a bid to re-enter!
+                    </p>
+                  )}
+
+                  {isMyFranchiseOptedOut && !canReEnterAfterOptOut && (
                     <p className="text-xs text-rose-300 font-semibold flex items-center justify-center gap-1">
                       <XCircle className="w-3.5 h-3.5" />
-                      You opted out of this player.
+                      You opted out. Wait for an active bidder to drop out to re-enter.
                     </p>
                   )}
 

@@ -149,12 +149,29 @@ class AuctionServiceImplBiddingRulesTest {
     }
 
     @Test
-    void optedOutBidderCannotBidAgainOnSameLot() {
+    void optedOutBidderCanReEnterWhenSlotIsOpen() {
         auctionService.optOutLot(leagueId, lotId, u1.getId());
 
+        // No other franchise has filled the slots yet, so u1 can re-enter by placing a bid
+        AuctionStateResponse state = auctionService.placeBid(leagueId, new PlaceBidRequest(lotId, new BigDecimal("2.00")), u1.getId());
+        assertTrue(state.getCurrentLot().getActiveBidderFranchiseIds().contains(f1.getId()));
+        assertFalse(state.getCurrentLot().getOptedOutFranchiseIds().contains(f1.getId()));
+    }
+
+    @Test
+    void optedOutBidderBlockedWhenTwoOtherFranchisesAreBidding() {
+        // f1 opens, f2 raises, then f1 drops out
+        auctionService.placeBid(leagueId, new PlaceBidRequest(lotId, new BigDecimal("2.00")), u1.getId());
+        auctionService.placeBid(leagueId, new PlaceBidRequest(lotId, new BigDecimal("2.20")), u2.getId());
+        auctionService.optOutLot(leagueId, lotId, u1.getId());
+
+        // f3 steps in to fill the open slot -> now f2 and f3 are actively bidding
+        auctionService.placeBid(leagueId, new PlaceBidRequest(lotId, new BigDecimal("2.40")), u3.getId());
+
+        // f1 should be blocked from re-entering while both slots are filled
         BadRequestException ex = assertThrows(BadRequestException.class, () ->
-                auctionService.placeBid(leagueId, new PlaceBidRequest(lotId, new BigDecimal("2.00")), u1.getId()));
-        assertTrue(ex.getMessage().contains("opted out"));
+                auctionService.placeBid(leagueId, new PlaceBidRequest(lotId, new BigDecimal("2.60")), u1.getId()));
+        assertTrue(ex.getMessage().contains("2 other franchises are currently bidding"));
     }
 
     @Test

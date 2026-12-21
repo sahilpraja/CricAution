@@ -232,17 +232,15 @@ public class AuctionServiceImpl implements AuctionService {
                 throw new BadRequestException("Your franchise already holds the highest bid!");
             }
 
-            // Validation: Cannot bid after opting out of this lot
-            Set<UUID> optedOut = optedOutByLot.getOrDefault(lot.getId(), Collections.emptySet());
-            if (optedOut.contains(franchise.getId())) {
-                throw new BadRequestException("You have opted out of bidding for this player.");
-            }
-
             // Validation: Only MAX_ACTIVE_BIDDERS (2) franchises can actively bid at a time
             LinkedHashSet<UUID> activeBidders = activeBiddersByLot.getOrDefault(lot.getId(), new LinkedHashSet<>());
+            Set<UUID> optedOut = optedOutByLot.getOrDefault(lot.getId(), Collections.emptySet());
+            boolean isOptedOut = optedOut.contains(franchise.getId());
+
             if (!activeBidders.contains(franchise.getId()) && activeBidders.size() >= MAX_ACTIVE_BIDDERS) {
-                throw new BadRequestException(
-                        "Only 2 franchises can bid at a time! Wait for one of the active bidders to drop out.");
+                throw new BadRequestException(isOptedOut
+                        ? "You dropped out and 2 other franchises are currently bidding. Wait for one to drop out to re-enter."
+                        : "Only 2 franchises can bid at a time! Wait for one of the active bidders to drop out.");
             }
 
             // Squad limit check: max 25 players
@@ -288,7 +286,11 @@ public class AuctionServiceImpl implements AuctionService {
                 }
             }
 
-            // Valid bid: Register franchise in active bidders (max 2), update lot, and reset timer
+            // Valid bid: If previously opted out (slot was open), re-enter bidding
+            Set<UUID> optedOutSet = optedOutByLot.get(lot.getId());
+            boolean reEntered = optedOutSet != null && optedOutSet.remove(franchise.getId());
+
+            // Register franchise in active bidders (max 2), update lot, and reset timer
             activeBiddersByLot.computeIfAbsent(lot.getId(), k -> new LinkedHashSet<>()).add(franchise.getId());
 
             lot.setCurrentBidCr(bidAmount);
@@ -306,7 +308,9 @@ public class AuctionServiceImpl implements AuctionService {
             auctionBidRepository.save(bid);
 
             AuctionStateResponse state = buildAuctionStateResponse(auction);
-            String message = franchise.getName() + " (" + franchise.getShortCode() + ") bid ₹" + bidAmount + " Cr!";
+            String message = reEntered
+                    ? franchise.getName() + " (" + franchise.getShortCode() + ") re-entered bidding with ₹" + bidAmount + " Cr!"
+                    : franchise.getName() + " (" + franchise.getShortCode() + ") bid ₹" + bidAmount + " Cr!";
             broadcastAuctionUpdate(leagueId, "BID_PLACED", message, state);
 
             return state;
