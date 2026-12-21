@@ -144,7 +144,7 @@ export const LiveAuctionPage = () => {
     } else if (eventType === 'PLAYER_SOLD') {
       playSound('sold');
       fetchHistory();
-    } else if (eventType === 'PLAYER_UNSOLD') {
+    } else if (eventType === 'PLAYER_UNSOLD' || eventType === 'PLAYER_NOMINATED') {
       fetchHistory();
     }
   }, [playSound]);
@@ -297,11 +297,21 @@ export const LiveAuctionPage = () => {
     }
   };
 
-  const handleReAuction = async (lotId) => {
+  const handleReAuction = async (itemOrLotId) => {
+    const lotId = typeof itemOrLotId === 'string' ? itemOrLotId : itemOrLotId.lotId;
+    if (typeof itemOrLotId === 'object' && itemOrLotId.status === 'SOLD') {
+      const confirmed = window.confirm(
+        `Re-auction ${itemOrLotId.player.fullName}?\n\n₹${itemOrLotId.finalPriceCr} Cr will be refunded back to ${itemOrLotId.winningFranchiseName} (${itemOrLotId.winningFranchiseShortCode})'s purse.`
+      );
+      if (!confirmed) return;
+    }
     setErrorMessage(null);
     try {
       const res = await auctionAPI.reAuction(leagueId, lotId);
-      if (res.success) setAuctionState(res.data);
+      if (res.success) {
+        setAuctionState(res.data);
+        fetchHistory();
+      }
     } catch (err) {
       setErrorMessage(err.response?.data?.message || err.message);
     }
@@ -854,15 +864,26 @@ export const LiveAuctionPage = () => {
                         )}
                       </div>
 
-                      <div className="flex items-center justify-between text-[11px] text-slate-400">
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
                         <span>{item.player.playerRole}</span>
                         {item.status === 'SOLD' ? (
-                          <span className="font-mono font-bold text-amber-400">
-                            ₹{item.finalPriceCr} Cr ({item.winningFranchiseShortCode})
-                          </span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="font-mono font-bold text-amber-400">
+                              ₹{item.finalPriceCr} Cr ({item.winningFranchiseShortCode})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleReAuction(item)}
+                              className="text-purple-400 hover:text-purple-300 font-bold underline"
+                              title="Re-auction player and refund purse"
+                            >
+                              Re-Auction ↺
+                            </button>
+                          </div>
                         ) : (
                           <button
-                            onClick={() => handleReAuction(item.lotId)}
+                            type="button"
+                            onClick={() => handleReAuction(item)}
                             className="text-purple-400 hover:text-purple-300 font-bold underline"
                           >
                             Re-Auction ↺

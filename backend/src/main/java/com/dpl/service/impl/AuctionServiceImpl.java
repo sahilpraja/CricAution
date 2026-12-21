@@ -367,8 +367,49 @@ public class AuctionServiceImpl implements AuctionService {
             AuctionLot lot = auctionLotRepository.findById(lotId)
                     .orElseThrow(() -> new ResourceNotFoundException("Lot not found"));
 
-            if (lot.getStatus() != LotStatus.UNSOLD) {
-                throw new BadRequestException("Only unsold player lots can be re-auctioned!");
+            if (lot.getStatus() != LotStatus.UNSOLD && lot.getStatus() != LotStatus.SOLD) {
+                throw new BadRequestException("Only sold or unsold player lots can be re-auctioned!");
+            }
+
+            if (auction.getCurrentLotId() != null && !auction.getCurrentLotId().equals(lot.getId())) {
+                Optional<AuctionLot> activeLotOpt = auctionLotRepository.findById(auction.getCurrentLotId());
+                if (activeLotOpt.isPresent() && activeLotOpt.get().getStatus() == LotStatus.IN_AUCTION) {
+                    throw new BadRequestException(
+                            "Another player is currently on the auction block! Finish that lot before re-auctioning.");
+                }
+            }
+
+            String broadcastMessage = "Re-auctioning " + lot.getPlayer().getFullName() + "!";
+
+            if (lot.getStatus() == LotStatus.SOLD) {
+                Optional<PlayerPurchase> purchaseOpt = playerPurchaseRepository
+                        .findByLeagueIdAndPlayerId(leagueId, lot.getPlayer().getId());
+
+                if (purchaseOpt.isPresent()) {
+                    PlayerPurchase purchase = purchaseOpt.get();
+                    Franchise buyer = purchase.getFranchise();
+                    BigDecimal refundAmount = purchase.getPurchasePriceCr();
+
+                    buyer.setRemainingPurseCr(buyer.getRemainingPurseCr().add(refundAmount));
+                    franchiseRepository.save(buyer);
+                    playerPurchaseRepository.delete(purchase);
+
+                    broadcastMessage = "Re-auctioning " + lot.getPlayer().getFullName()
+                            + "! ₹" + refundAmount + " Cr refunded to " + buyer.getName()
+                            + " (" + buyer.getShortCode() + ").";
+                    log.info(broadcastMessage);
+                } else if (lot.getWinningFranchise() != null) {
+                    Franchise buyer = lot.getWinningFranchise();
+                    BigDecimal refundAmount = lot.getCurrentBidCr();
+
+                    buyer.setRemainingPurseCr(buyer.getRemainingPurseCr().add(refundAmount));
+                    franchiseRepository.save(buyer);
+
+                    broadcastMessage = "Re-auctioning " + lot.getPlayer().getFullName()
+                            + "! ₹" + refundAmount + " Cr refunded to " + buyer.getName()
+                            + " (" + buyer.getShortCode() + ").";
+                    log.info(broadcastMessage);
+                }
             }
 
             activeBiddersByLot.remove(lot.getId());
@@ -385,8 +426,7 @@ public class AuctionServiceImpl implements AuctionService {
             auctionRepository.save(auction);
 
             AuctionStateResponse state = buildAuctionStateResponse(auction);
-            broadcastAuctionUpdate(leagueId, "PLAYER_NOMINATED", "Re-auctioning " + lot.getPlayer().getFullName() + "!",
-                    state);
+            broadcastAuctionUpdate(leagueId, "PLAYER_NOMINATED", broadcastMessage, state);
             return state;
         }
     }
