@@ -2,6 +2,7 @@ package com.dpl.service;
 
 import com.dpl.dto.admin.*;
 import com.dpl.dto.auction.AuctionResponse;
+import com.dpl.dto.league.FranchiseResponse;
 import com.dpl.dto.league.LeagueResponse;
 import com.dpl.dto.player.PlayerCreateRequest;
 import com.dpl.dto.player.PlayerResponse;
@@ -33,4 +34,5 @@ public interface AdminService {
     List<FranchisePlayerItemResponse> getFranchisePlayers(UUID franchiseId);
     FranchisePlayerItemResponse addFranchisePlayer(UUID franchiseId, AddFranchisePlayerRequest request);
     FranchisePlayerItemResponse replaceFranchisePlayer(UUID franchiseId, UUID purchaseId, ReplaceFranchisePlayerRequest request);
+    FranchiseResponse adjustFranchisePurse(UUID franchiseId, AdjustFranchisePurseRequest request);
 }

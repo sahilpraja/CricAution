@@ -349,6 +349,10 @@ export const adminAPI = {
     const res = await apiClient.put(`/admin/franchises/${franchiseId}/purchases/${purchaseId}/replace`, payload);
     return res.data;
   },
+  adjustFranchisePurse: async (franchiseId, payload) => {
+    const res = await apiClient.put(`/admin/franchises/${franchiseId}/purse`, payload);
+    return res.data;
+  },
 };
 
 export const pointsAPI = {

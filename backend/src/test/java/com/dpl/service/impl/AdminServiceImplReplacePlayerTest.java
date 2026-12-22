@@ -1,8 +1,10 @@
 package com.dpl.service.impl;
 
 import com.dpl.dto.admin.AddFranchisePlayerRequest;
+import com.dpl.dto.admin.AdjustFranchisePurseRequest;
 import com.dpl.dto.admin.FranchisePlayerItemResponse;
 import com.dpl.dto.admin.ReplaceFranchisePlayerRequest;
+import com.dpl.dto.league.FranchiseResponse;
 import com.dpl.entity.*;
 import com.dpl.enums.PlayerRole;
 import com.dpl.exception.BadRequestException;
@@ -40,7 +42,7 @@ class AdminServiceImplReplacePlayerTest {
     private AdminServiceImpl adminService;
 
     @Test
-    void silentReplaceKeepsPurseAndPriceWhenNewPriceOmitted() {
+    void silentReplaceWithoutPriceUsesNewPlayerBasePriceAndAdjustsPurse() {
         UUID leagueId = UUID.randomUUID();
         UUID franchiseId = UUID.randomUUID();
         UUID purchaseId = UUID.randomUUID();
@@ -55,7 +57,8 @@ class AdminServiceImplReplacePlayerTest {
                 .build();
 
         Player oldPlayer = Player.builder().id(UUID.randomUUID()).fullName("Old Player").playerRole(PlayerRole.BATTER).build();
-        Player newPlayer = Player.builder().id(UUID.randomUUID()).fullName("New Player").playerRole(PlayerRole.ALL_ROUNDER).build();
+        Player newPlayer = Player.builder().id(UUID.randomUUID()).fullName("New Player").playerRole(PlayerRole.ALL_ROUNDER)
+                .basePriceCr(new BigDecimal("12.00")).build();
 
         PlayerPurchase purchase = PlayerPurchase.builder()
                 .id(purchaseId)
@@ -72,13 +75,13 @@ class AdminServiceImplReplacePlayerTest {
         when(playerPurchaseRepository.save(any(PlayerPurchase.class))).thenAnswer(inv -> inv.getArgument(0));
 
         FranchisePlayerItemResponse response = adminService.replaceFranchisePlayer(
-                franchiseId, purchaseId, new ReplaceFranchisePlayerRequest(newPlayer.getId(), null));
+                franchiseId, purchaseId, ReplaceFranchisePlayerRequest.builder().newPlayerId(newPlayer.getId()).build());
 
         assertEquals(newPlayer.getId(), response.getPlayerId());
         assertEquals("New Player", response.getPlayerName());
-        assertEquals(new BigDecimal("10.00"), response.getPurchasePriceCr());
-        assertEquals(new BigDecimal("80.00"), franchise.getRemainingPurseCr());
-        verify(franchiseRepository, never()).save(any());
+        assertEquals(new BigDecimal("12.00"), response.getPurchasePriceCr());
+        assertEquals(new BigDecimal("78.00"), franchise.getRemainingPurseCr());
+        verify(franchiseRepository).save(franchise);
     }
 
     @Test
@@ -114,7 +117,11 @@ class AdminServiceImplReplacePlayerTest {
         when(playerPurchaseRepository.save(any(PlayerPurchase.class))).thenAnswer(inv -> inv.getArgument(0));
 
         FranchisePlayerItemResponse response = adminService.replaceFranchisePlayer(
-                franchiseId, purchaseId, new ReplaceFranchisePlayerRequest(newPlayer.getId(), new BigDecimal("7.50")));
+                franchiseId, purchaseId, ReplaceFranchisePlayerRequest.builder()
+                        .newPlayerId(newPlayer.getId())
+                        .newPurchasePriceCr(new BigDecimal("7.50"))
+                        .deductFromPurse(true)
+                        .build());
 
         assertEquals(new BigDecimal("7.50"), response.getPurchasePriceCr());
         assertEquals(new BigDecimal("82.50"), franchise.getRemainingPurseCr());
@@ -142,7 +149,7 @@ class AdminServiceImplReplacePlayerTest {
 
         assertThrows(BadRequestException.class, () ->
                 adminService.replaceFranchisePlayer(franchiseId, purchaseId,
-                        new ReplaceFranchisePlayerRequest(newPlayer.getId(), null)));
+                        ReplaceFranchisePlayerRequest.builder().newPlayerId(newPlayer.getId()).build()));
     }
 
     @Test
@@ -205,5 +212,50 @@ class AdminServiceImplReplacePlayerTest {
         assertThrows(BadRequestException.class, () ->
                 adminService.addFranchisePlayer(franchiseId,
                         AddFranchisePlayerRequest.builder().playerId(UUID.randomUUID()).build()));
+    }
+
+    @Test
+    void adjustFranchisePurseReducesFunds() {
+        UUID leagueId = UUID.randomUUID();
+        UUID franchiseId = UUID.randomUUID();
+        League league = League.builder().id(leagueId).name("Test League").build();
+        Franchise franchise = Franchise.builder()
+                .id(franchiseId)
+                .league(league)
+                .name("Mumbai Masters")
+                .shortCode("MM")
+                .totalBudgetCr(new BigDecimal("100.00"))
+                .remainingPurseCr(new BigDecimal("40.00"))
+                .build();
+
+        when(franchiseRepository.findById(franchiseId)).thenReturn(Optional.of(franchise));
+        when(franchiseRepository.save(any(Franchise.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(playerPurchaseRepository.countByFranchiseId(franchiseId)).thenReturn(5L);
+
+        FranchiseResponse res = adminService.adjustFranchisePurse(franchiseId,
+                AdjustFranchisePurseRequest.builder().amountCr(new BigDecimal("7.50")).mode("REDUCE").build());
+
+        assertEquals(new BigDecimal("32.50"), res.getRemainingPurseCr());
+        verify(franchiseRepository).save(franchise);
+    }
+
+    @Test
+    void adjustFranchisePurseRejectsReductionBelowZero() {
+        UUID leagueId = UUID.randomUUID();
+        UUID franchiseId = UUID.randomUUID();
+        League league = League.builder().id(leagueId).name("Test League").build();
+        Franchise franchise = Franchise.builder()
+                .id(franchiseId)
+                .league(league)
+                .name("Mumbai Masters")
+                .shortCode("MM")
+                .remainingPurseCr(new BigDecimal("5.00"))
+                .build();
+
+        when(franchiseRepository.findById(franchiseId)).thenReturn(Optional.of(franchise));
+
+        assertThrows(BadRequestException.class, () ->
+                adminService.adjustFranchisePurse(franchiseId,
+                        AdjustFranchisePurseRequest.builder().amountCr(new BigDecimal("10.00")).mode("REDUCE").build()));
     }
 }

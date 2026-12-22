@@ -3,6 +3,7 @@ package com.dpl.controller;
 import com.dpl.dto.admin.*;
 import com.dpl.dto.auction.AuctionResponse;
 import com.dpl.dto.common.ApiResponse;
+import com.dpl.dto.league.FranchiseResponse;
 import com.dpl.dto.league.LeagueResponse;
 import com.dpl.dto.player.PlayerCreateRequest;
 import com.dpl.dto.player.PlayerResponse;
@@ -191,5 +192,14 @@ public class AdminController {
     ) {
         FranchisePlayerItemResponse response = adminService.replaceFranchisePlayer(franchiseId, purchaseId, request);
         return ResponseEntity.ok(ApiResponse.success("Player replaced silently by Super Admin", response));
+    }
+
+    @PutMapping("/franchises/{franchiseId}/purse")
+    public ResponseEntity<ApiResponse<FranchiseResponse>> adjustFranchisePurse(
+            @PathVariable UUID franchiseId,
+            @Valid @RequestBody AdjustFranchisePurseRequest request
+    ) {
+        FranchiseResponse response = adminService.adjustFranchisePurse(franchiseId, request);
+        return ResponseEntity.ok(ApiResponse.success("Franchise purse updated by Super Admin", response));
     }
 }

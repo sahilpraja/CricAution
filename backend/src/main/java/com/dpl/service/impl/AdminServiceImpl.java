@@ -2,6 +2,7 @@ package com.dpl.service.impl;
 
 import com.dpl.dto.admin.*;
 import com.dpl.dto.auction.AuctionResponse;
+import com.dpl.dto.league.FranchiseResponse;
 import com.dpl.dto.league.LeagueResponse;
 import com.dpl.dto.player.PlayerCreateRequest;
 import com.dpl.dto.player.PlayerResponse;
@@ -460,7 +461,8 @@ public class AdminServiceImpl implements AdminService {
                 ? request.getPurchasePriceCr()
                 : (player.getBasePriceCr() != null ? player.getBasePriceCr() : java.math.BigDecimal.ZERO);
 
-        if (Boolean.TRUE.equals(request.getDeductFromPurse())) {
+        boolean shouldDeduct = !Boolean.FALSE.equals(request.getDeductFromPurse());
+        if (shouldDeduct) {
             if (franchise.getRemainingPurseCr().compareTo(price) < 0) {
                 throw new BadRequestException(
                         "Insufficient purse! Remaining purse: ₹" + franchise.getRemainingPurseCr() + " Cr");
@@ -478,8 +480,7 @@ public class AdminServiceImpl implements AdminService {
 
         PlayerPurchase saved = playerPurchaseRepository.save(purchase);
         log.info("Super Admin silently added '{}' to franchise '{}' ({}) at ₹{} Cr (deductPurse={})",
-                player.getFullName(), franchise.getName(), franchise.getShortCode(), price,
-                Boolean.TRUE.equals(request.getDeductFromPurse()));
+                player.getFullName(), franchise.getName(), franchise.getShortCode(), price, shouldDeduct);
 
         return toFranchisePlayerItemResponse(saved);
     }
@@ -516,22 +517,86 @@ public class AdminServiceImpl implements AdminService {
         }
 
         // Silent update: no WebSocket broadcast or user notification emitted
-        purchase.setPlayer(newPlayer);
+        java.math.BigDecimal oldPrice = purchase.getPurchasePriceCr() != null
+                ? purchase.getPurchasePriceCr()
+                : java.math.BigDecimal.ZERO;
+        java.math.BigDecimal newPrice = request.getNewPurchasePriceCr() != null
+                ? request.getNewPurchasePriceCr()
+                : (newPlayer.getBasePriceCr() != null ? newPlayer.getBasePriceCr() : oldPrice);
 
-        if (request.getNewPurchasePriceCr() != null) {
-            java.math.BigDecimal oldPrice = purchase.getPurchasePriceCr();
-            java.math.BigDecimal newPrice = request.getNewPurchasePriceCr();
-            java.math.BigDecimal diff = oldPrice.subtract(newPrice);
-            franchise.setRemainingPurseCr(franchise.getRemainingPurseCr().add(diff));
+        boolean shouldAdjustPurse = !Boolean.FALSE.equals(request.getDeductFromPurse());
+        if (shouldAdjustPurse) {
+            java.math.BigDecimal updatedPurse = franchise.getRemainingPurseCr().add(oldPrice).subtract(newPrice);
+            if (updatedPurse.compareTo(java.math.BigDecimal.ZERO) < 0) {
+                throw new BadRequestException(
+                        "Insufficient purse for replacement! Available after refunding ₹" + oldPrice
+                                + " Cr: ₹" + franchise.getRemainingPurseCr().add(oldPrice) + " Cr, needed: ₹" + newPrice + " Cr");
+            }
+            franchise.setRemainingPurseCr(updatedPurse);
             franchiseRepository.save(franchise);
-            purchase.setPurchasePriceCr(newPrice);
         }
 
+        purchase.setPlayer(newPlayer);
+        purchase.setPurchasePriceCr(newPrice);
+
         PlayerPurchase saved = playerPurchaseRepository.save(purchase);
-        log.info("Super Admin silently replaced '{}' with '{}' in franchise '{}' ({})",
-                oldPlayer.getFullName(), newPlayer.getFullName(), franchise.getName(), franchise.getShortCode());
+        log.info("Super Admin silently replaced '{}' (₹{} Cr) with '{}' (₹{} Cr) in franchise '{}' ({}) (adjustPurse={})",
+                oldPlayer.getFullName(), oldPrice, newPlayer.getFullName(), newPrice,
+                franchise.getName(), franchise.getShortCode(), shouldAdjustPurse);
 
         return toFranchisePlayerItemResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public FranchiseResponse adjustFranchisePurse(UUID franchiseId, AdjustFranchisePurseRequest request) {
+        Franchise franchise = franchiseRepository.findById(franchiseId)
+                .orElseThrow(() -> new ResourceNotFoundException("Franchise not found: " + franchiseId));
+
+        java.math.BigDecimal currentPurse = franchise.getRemainingPurseCr() != null
+                ? franchise.getRemainingPurseCr()
+                : java.math.BigDecimal.ZERO;
+        java.math.BigDecimal amount = request.getAmountCr();
+        String mode = request.getMode() != null ? request.getMode().trim().toUpperCase() : "REDUCE";
+
+        java.math.BigDecimal newPurse;
+        switch (mode) {
+            case "REDUCE" -> {
+                if (currentPurse.compareTo(amount) < 0) {
+                    throw new BadRequestException(
+                            "Cannot reduce by ₹" + amount + " Cr: franchise only has ₹" + currentPurse + " Cr remaining.");
+                }
+                newPurse = currentPurse.subtract(amount);
+            }
+            case "ADD" -> newPurse = currentPurse.add(amount);
+            case "SET" -> {
+                if (amount.compareTo(java.math.BigDecimal.ZERO) < 0) {
+                    throw new BadRequestException("Purse cannot be negative.");
+                }
+                newPurse = amount;
+            }
+            default -> throw new BadRequestException("Invalid purse adjustment mode: " + mode + ". Use REDUCE, ADD, or SET.");
+        }
+
+        franchise.setRemainingPurseCr(newPurse);
+        Franchise saved = franchiseRepository.save(franchise);
+        log.info("Super Admin adjusted purse for franchise '{}' ({}) via {}: ₹{} Cr -> ₹{} Cr",
+                saved.getName(), saved.getShortCode(), mode, currentPurse, newPurse);
+
+        return FranchiseResponse.builder()
+                .id(saved.getId())
+                .leagueId(saved.getLeague().getId())
+                .userId(saved.getUser() != null ? saved.getUser().getId() : null)
+                .ownerName(saved.getUser() != null ? saved.getUser().getFullName() : null)
+                .ownerUsername(saved.getUser() != null ? saved.getUser().getUsername() : null)
+                .name(saved.getName())
+                .shortCode(saved.getShortCode())
+                .logoUrl(saved.getLogoUrl())
+                .totalBudgetCr(saved.getTotalBudgetCr())
+                .remainingPurseCr(saved.getRemainingPurseCr())
+                .totalPlayersPurchased((int) playerPurchaseRepository.countByFranchiseId(saved.getId()))
+                .createdAt(saved.getCreatedAt())
+                .build();
     }
 
     private FranchisePlayerItemResponse toFranchisePlayerItemResponse(PlayerPurchase p) {

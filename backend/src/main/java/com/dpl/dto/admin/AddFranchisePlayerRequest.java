@@ -23,5 +23,5 @@ public class AddFranchisePlayerRequest {
     private BigDecimal purchasePriceCr;
 
     @Builder.Default
-    private Boolean deductFromPurse = false;
+    private Boolean deductFromPurse = true;
 }

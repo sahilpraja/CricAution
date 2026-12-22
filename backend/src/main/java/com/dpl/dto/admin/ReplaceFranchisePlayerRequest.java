@@ -21,4 +21,7 @@ public class ReplaceFranchisePlayerRequest {
 
     @DecimalMin(value = "0.00", message = "Purchase price cannot be negative")
     private BigDecimal newPurchasePriceCr;
+
+    @Builder.Default
+    private Boolean deductFromPurse = true;
 }
