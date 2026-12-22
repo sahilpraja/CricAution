@@ -6,11 +6,14 @@ import com.dpl.dto.admin.FranchisePlayerItemResponse;
 import com.dpl.dto.admin.ReplaceFranchisePlayerRequest;
 import com.dpl.dto.league.FranchiseResponse;
 import com.dpl.entity.*;
+import com.dpl.enums.AuctionStatus;
+import com.dpl.enums.LotStatus;
 import com.dpl.enums.PlayerRole;
 import com.dpl.exception.BadRequestException;
 import com.dpl.repository.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -74,6 +77,13 @@ class AdminServiceImplReplacePlayerTest {
         when(playerPurchaseRepository.existsByLeagueIdAndPlayerId(leagueId, newPlayer.getId())).thenReturn(false);
         when(playerPurchaseRepository.save(any(PlayerPurchase.class))).thenAnswer(inv -> inv.getArgument(0));
 
+        Auction auction = Auction.builder().id(UUID.randomUUID()).league(league).status(AuctionStatus.IN_PROGRESS).build();
+        AuctionLot existingLot = AuctionLot.builder().id(UUID.randomUUID()).auction(auction).player(oldPlayer)
+                .status(LotStatus.SOLD).currentBidCr(new BigDecimal("10.00")).winningFranchise(franchise).build();
+        when(auctionRepository.findByLeagueId(leagueId)).thenReturn(Optional.of(auction));
+        when(auctionLotRepository.findByAuctionIdAndPlayerId(auction.getId(), oldPlayer.getId()))
+                .thenReturn(Optional.of(existingLot));
+
         FranchisePlayerItemResponse response = adminService.replaceFranchisePlayer(
                 franchiseId, purchaseId, ReplaceFranchisePlayerRequest.builder().newPlayerId(newPlayer.getId()).build());
 
@@ -82,6 +92,13 @@ class AdminServiceImplReplacePlayerTest {
         assertEquals(new BigDecimal("12.00"), response.getPurchasePriceCr());
         assertEquals(new BigDecimal("78.00"), franchise.getRemainingPurseCr());
         verify(franchiseRepository).save(franchise);
+
+        // Verify AuctionLot history was synced with replacement player & franchise
+        assertEquals(newPlayer.getId(), existingLot.getPlayer().getId());
+        assertEquals(LotStatus.SOLD, existingLot.getStatus());
+        assertEquals(new BigDecimal("12.00"), existingLot.getCurrentBidCr());
+        assertEquals(franchise.getId(), existingLot.getWinningFranchise().getId());
+        verify(auctionLotRepository).save(existingLot);
     }
 
     @Test
@@ -115,6 +132,11 @@ class AdminServiceImplReplacePlayerTest {
         when(playerRepository.findById(newPlayer.getId())).thenReturn(Optional.of(newPlayer));
         when(playerPurchaseRepository.existsByLeagueIdAndPlayerId(leagueId, newPlayer.getId())).thenReturn(false);
         when(playerPurchaseRepository.save(any(PlayerPurchase.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Auction auction = Auction.builder().id(UUID.randomUUID()).league(league).status(AuctionStatus.IN_PROGRESS).build();
+        when(auctionRepository.findByLeagueId(leagueId)).thenReturn(Optional.of(auction));
+        when(auctionLotRepository.findByAuctionIdAndPlayerId(auction.getId(), oldPlayer.getId()))
+                .thenReturn(Optional.empty());
 
         FranchisePlayerItemResponse response = adminService.replaceFranchisePlayer(
                 franchiseId, purchaseId, ReplaceFranchisePlayerRequest.builder()
@@ -183,6 +205,12 @@ class AdminServiceImplReplacePlayerTest {
             return p;
         });
 
+        Auction auction = Auction.builder().id(UUID.randomUUID()).league(league).status(AuctionStatus.IN_PROGRESS).build();
+        when(auctionRepository.findByLeagueId(leagueId)).thenReturn(Optional.of(auction));
+        when(auctionLotRepository.findByAuctionIdAndPlayerId(auction.getId(), player.getId()))
+                .thenReturn(Optional.empty());
+        when(franchiseRepository.findByLeagueIdOrderByCreatedAtAsc(leagueId)).thenReturn(java.util.List.of(franchise));
+
         FranchisePlayerItemResponse response = adminService.addFranchisePlayer(
                 franchiseId,
                 AddFranchisePlayerRequest.builder()
@@ -196,6 +224,13 @@ class AdminServiceImplReplacePlayerTest {
         assertEquals(new BigDecimal("5.00"), response.getPurchasePriceCr());
         assertEquals(new BigDecimal("45.00"), franchise.getRemainingPurseCr());
         verify(franchiseRepository).save(franchise);
+
+        ArgumentCaptor<AuctionLot> lotCaptor = ArgumentCaptor.forClass(AuctionLot.class);
+        verify(auctionLotRepository).save(lotCaptor.capture());
+        assertEquals(LotStatus.SOLD, lotCaptor.getValue().getStatus());
+        assertEquals(player.getId(), lotCaptor.getValue().getPlayer().getId());
+        assertEquals(franchise.getId(), lotCaptor.getValue().getWinningFranchise().getId());
+        assertEquals(new BigDecimal("5.00"), lotCaptor.getValue().getCurrentBidCr());
     }
 
     @Test

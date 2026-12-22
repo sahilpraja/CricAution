@@ -161,6 +161,10 @@ public class AuctionServiceImpl implements AuctionService {
         synchronized (AUCTION_LOCK) {
             Auction auction = getOrCreateAuction(leagueId);
 
+            if (completeAuctionIfAllFranchisesFull(auction)) {
+                return buildAuctionStateResponse(auction);
+            }
+
             // Find all players purchased or already auctioned in this league
             List<PlayerPurchase> purchases = playerPurchaseRepository.findByLeagueIdOrderByPurchasedAtDesc(leagueId);
             Set<UUID> excludedPlayerIds = purchases.stream().map(p -> p.getPlayer().getId())
@@ -581,13 +585,21 @@ public class AuctionServiceImpl implements AuctionService {
 
             auction.setCurrentLotId(null);
             auctionRepository.save(auction);
+
+            String message = "SOLD! " + lot.getPlayer().getFullName() + " bought by " + buyer.getName() + " for ₹"
+                    + lot.getCurrentBidCr() + " Cr!";
+            log.info(message);
+
+            if (completeAuctionIfAllFranchisesFull(auction)) {
+                AuctionStateResponse completedState = buildAuctionStateResponse(auction);
+                broadcastAuctionUpdate(leagueId, "PLAYER_SOLD", message, completedState);
+                return;
+            }
+
             nextAutoNominateAtByAuction.put(auction.getId(), Instant.now().plusSeconds(AUTO_NEXT_DELAY_SECONDS));
 
             AuctionStateResponse state = buildAuctionStateResponse(auction);
-            String message = "SOLD! " + lot.getPlayer().getFullName() + " bought by " + buyer.getName() + " for ₹"
-                    + lot.getCurrentBidCr() + " Cr!";
             broadcastAuctionUpdate(leagueId, "PLAYER_SOLD", message, state);
-            log.info(message);
         } else {
             // Player UNSOLD!
             lot.setStatus(LotStatus.UNSOLD);
@@ -602,6 +614,31 @@ public class AuctionServiceImpl implements AuctionService {
             broadcastAuctionUpdate(leagueId, "PLAYER_UNSOLD", message, state);
             log.info(message);
         }
+    }
+
+    private boolean completeAuctionIfAllFranchisesFull(Auction auction) {
+        League league = auction.getLeague();
+        if (league == null) return false;
+        UUID leagueId = league.getId();
+        int maxSquadSize = league.getMaxSquadSize() != null ? league.getMaxSquadSize() : 25;
+
+        List<Franchise> franchises = franchiseRepository.findByLeagueIdOrderByCreatedAtAsc(leagueId);
+        if (franchises.isEmpty()) return false;
+
+        boolean allFull = franchises.stream()
+                .allMatch(f -> playerPurchaseRepository.countByFranchiseId(f.getId()) >= maxSquadSize);
+
+        if (!allFull) return false;
+
+        nextAutoNominateAtByAuction.remove(auction.getId());
+        auction.setStatus(AuctionStatus.COMPLETED);
+        auction.setCurrentLotId(null);
+        auctionRepository.save(auction);
+
+        String message = "Auction completed! All franchises have reached their quota of " + maxSquadSize + " players each.";
+        log.info(message);
+        broadcastAuctionUpdate(leagueId, "AUCTION_COMPLETED", message, buildAuctionStateResponse(auction));
+        return true;
     }
 
     private BigDecimal calculateMinimumIncrement(BigDecimal currentBid) {

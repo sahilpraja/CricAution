@@ -479,6 +479,7 @@ public class AdminServiceImpl implements AdminService {
                 .build();
 
         PlayerPurchase saved = playerPurchaseRepository.save(purchase);
+        syncAdminAddToAuctionHistory(league, franchise, player, price, maxSquadSize);
         log.info("Super Admin silently added '{}' to franchise '{}' ({}) at ₹{} Cr (deductPurse={})",
                 player.getFullName(), franchise.getName(), franchise.getShortCode(), price, shouldDeduct);
 
@@ -540,11 +541,90 @@ public class AdminServiceImpl implements AdminService {
         purchase.setPurchasePriceCr(newPrice);
 
         PlayerPurchase saved = playerPurchaseRepository.save(purchase);
+        syncAdminReplaceToAuctionHistory(franchise.getLeague(), franchise, oldPlayer, newPlayer, newPrice);
         log.info("Super Admin silently replaced '{}' (₹{} Cr) with '{}' (₹{} Cr) in franchise '{}' ({}) (adjustPurse={})",
                 oldPlayer.getFullName(), oldPrice, newPlayer.getFullName(), newPrice,
                 franchise.getName(), franchise.getShortCode(), shouldAdjustPurse);
 
         return toFranchisePlayerItemResponse(saved);
+    }
+
+    private Auction getOrCreateLeagueAuctionForAdmin(League league) {
+        return auctionRepository.findByLeagueId(league.getId()).orElseGet(() -> {
+            Auction created = Auction.builder()
+                    .league(league)
+                    .name(league.getName() + " Auction")
+                    .status(AuctionStatus.IN_PROGRESS)
+                    .timerSeconds(league.getAuctionTimerSeconds() != null ? league.getAuctionTimerSeconds() : 20)
+                    .build();
+            return auctionRepository.save(created);
+        });
+    }
+
+    private void syncAdminAddToAuctionHistory(League league, Franchise franchise, Player player,
+                                              java.math.BigDecimal price, int maxSquadSize) {
+        Auction auction = getOrCreateLeagueAuctionForAdmin(league);
+        Optional<AuctionLot> existingLotOpt = auctionLotRepository.findByAuctionIdAndPlayerId(auction.getId(), player.getId());
+
+        if (existingLotOpt.isPresent()) {
+            AuctionLot lot = existingLotOpt.get();
+            lot.setStatus(LotStatus.SOLD);
+            lot.setCurrentBidCr(price);
+            lot.setWinningFranchise(franchise);
+            auctionLotRepository.save(lot);
+        } else {
+            long lotCount = auctionLotRepository.countByAuctionId(auction.getId());
+            AuctionLot lot = AuctionLot.builder()
+                    .auction(auction)
+                    .player(player)
+                    .lotNumber((int) lotCount + 1)
+                    .status(LotStatus.SOLD)
+                    .startingPriceCr(player.getBasePriceCr() != null ? player.getBasePriceCr() : price)
+                    .currentBidCr(price)
+                    .winningFranchise(franchise)
+                    .build();
+            auctionLotRepository.save(lot);
+        }
+
+        // Auto-complete auction if every franchise has now filled its quota
+        List<Franchise> leagueFranchises = franchiseRepository.findByLeagueIdOrderByCreatedAtAsc(league.getId());
+        if (!leagueFranchises.isEmpty()) {
+            boolean allFull = leagueFranchises.stream()
+                    .allMatch(f -> playerPurchaseRepository.countByFranchiseId(f.getId()) >= maxSquadSize);
+            if (allFull && auction.getStatus() != AuctionStatus.COMPLETED) {
+                auction.setStatus(AuctionStatus.COMPLETED);
+                auction.setCurrentLotId(null);
+                auctionRepository.save(auction);
+                log.info("Auction {} auto-completed: all franchises reached squad quota of {}", auction.getId(), maxSquadSize);
+            }
+        }
+    }
+
+    private void syncAdminReplaceToAuctionHistory(League league, Franchise franchise, Player oldPlayer,
+                                                  Player newPlayer, java.math.BigDecimal newPrice) {
+        Auction auction = getOrCreateLeagueAuctionForAdmin(league);
+        Optional<AuctionLot> oldLotOpt = auctionLotRepository.findByAuctionIdAndPlayerId(auction.getId(), oldPlayer.getId());
+
+        if (oldLotOpt.isPresent()) {
+            AuctionLot lot = oldLotOpt.get();
+            lot.setPlayer(newPlayer);
+            lot.setStatus(LotStatus.SOLD);
+            lot.setCurrentBidCr(newPrice);
+            lot.setWinningFranchise(franchise);
+            auctionLotRepository.save(lot);
+        } else {
+            long lotCount = auctionLotRepository.countByAuctionId(auction.getId());
+            AuctionLot lot = AuctionLot.builder()
+                    .auction(auction)
+                    .player(newPlayer)
+                    .lotNumber((int) lotCount + 1)
+                    .status(LotStatus.SOLD)
+                    .startingPriceCr(newPlayer.getBasePriceCr() != null ? newPlayer.getBasePriceCr() : newPrice)
+                    .currentBidCr(newPrice)
+                    .winningFranchise(franchise)
+                    .build();
+            auctionLotRepository.save(lot);
+        }
     }
 
     @Override

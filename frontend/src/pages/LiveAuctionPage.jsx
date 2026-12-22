@@ -145,7 +145,7 @@ export const LiveAuctionPage = () => {
 
     if (eventType === 'BID_PLACED') {
       playSound('bid');
-    } else if (eventType === 'PLAYER_SOLD') {
+    } else if (eventType === 'PLAYER_SOLD' || eventType === 'AUCTION_COMPLETED') {
       playSound('sold');
       fetchHistory();
     } else if (eventType === 'PLAYER_UNSOLD' || eventType === 'PLAYER_NOMINATED') {
@@ -802,21 +802,49 @@ export const LiveAuctionPage = () => {
             ) : (
               /* No Lot in Auction: Prompt nomination */
               <div className="py-20 my-auto text-center space-y-4">
-                <div className="w-16 h-16 mx-auto rounded-3xl bg-purple-950/60 border border-purple-800/50 flex items-center justify-center text-amber-400 shadow-xl">
-                  <Gavel className="w-8 h-8" />
+                <div className={`w-16 h-16 mx-auto rounded-3xl flex items-center justify-center shadow-xl ${
+                  auctionState?.status === 'COMPLETED'
+                    ? 'bg-emerald-950/70 border border-emerald-600/60 text-emerald-400'
+                    : 'bg-purple-950/60 border border-purple-800/50 text-amber-400'
+                }`}>
+                  {auctionState?.status === 'COMPLETED' ? (
+                    <Trophy className="w-8 h-8" />
+                  ) : (
+                    <Gavel className="w-8 h-8" />
+                  )}
                 </div>
                 <div>
                   <h3 className="text-xl font-bold text-white">
-                    {autoNextSeconds !== null && autoNextSeconds > 0
-                      ? `Next Player in ${autoNextSeconds}s...`
-                      : 'Auction Block is Empty'}
+                    {auctionState?.status === 'COMPLETED'
+                      ? 'Auction Completed!'
+                      : autoNextSeconds !== null && autoNextSeconds > 0
+                        ? `Next Player in ${autoNextSeconds}s...`
+                        : 'Auction Block is Empty'}
                   </h3>
                   <p className="text-xs text-slate-400 max-w-sm mx-auto mt-1">
-                    {autoNextSeconds !== null && autoNextSeconds > 0
-                      ? 'The next shuffled player will automatically step onto the auction block shortly.'
-                      : 'Bring the next IPL player to the center stage to trigger the bidding countdown clock.'}
+                    {auctionState?.status === 'COMPLETED'
+                      ? 'All franchises have reached their squad quota. View the completed squads or check the leaderboard.'
+                      : autoNextSeconds !== null && autoNextSeconds > 0
+                        ? 'The next shuffled player will automatically step onto the auction block shortly.'
+                        : 'Bring the next IPL player to the center stage to trigger the bidding countdown clock.'}
                   </p>
                 </div>
+                {auctionState?.status === 'COMPLETED' ? (
+                  <div className="flex items-center justify-center space-x-3">
+                    <Link
+                      to={`/league/${leagueId}/squad`}
+                      className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition"
+                    >
+                      View Squads
+                    </Link>
+                    <Link
+                      to={`/league/${leagueId}/leaderboard`}
+                      className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-bold text-xs transition"
+                    >
+                      Leaderboard
+                    </Link>
+                  </div>
+                ) : (
                 <div className="flex items-center justify-center space-x-3">
                   <button
                     onClick={() => {
@@ -836,6 +864,7 @@ export const LiveAuctionPage = () => {
                     <span>Nominate Next Star</span>
                   </button>
                 </div>
+                )}
               </div>
             )}
           </div>

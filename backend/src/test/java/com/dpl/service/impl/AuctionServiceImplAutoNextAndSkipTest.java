@@ -142,4 +142,48 @@ class AuctionServiceImplAutoNextAndSkipTest {
         assertNotNull(response.getCurrentLot());
         assertEquals(p2.getId(), response.getCurrentLot().getPlayer().getId());
     }
+
+    @Test
+    void auctionCompletesAutomaticallyWhenAllFranchisesReachQuota() {
+        UUID leagueId = UUID.randomUUID();
+        UUID lotId = UUID.randomUUID();
+
+        League league = League.builder().id(leagueId).name("Full League").maxSquadSize(25).auctionTimerSeconds(20).build();
+        Auction auction = Auction.builder()
+                .id(UUID.randomUUID())
+                .league(league)
+                .status(AuctionStatus.IN_PROGRESS)
+                .timerSeconds(20)
+                .currentLotId(lotId)
+                .build();
+
+        User u1 = User.builder().id(UUID.randomUUID()).fullName("O1").username("o1").build();
+        Franchise f1 = Franchise.builder().id(UUID.randomUUID()).league(league).user(u1)
+                .name("Team 1").shortCode("T1").remainingPurseCr(new BigDecimal("10.00")).build();
+        Player p1 = Player.builder().id(UUID.randomUUID()).fullName("Final Pick").country("India")
+                .playerRole(PlayerRole.BATTER).basePriceCr(new BigDecimal("2.00")).isOverseas(false).isActive(true).build();
+
+        AuctionLot expiredLot = AuctionLot.builder()
+                .id(lotId)
+                .auction(auction)
+                .player(p1)
+                .lotNumber(25)
+                .status(LotStatus.IN_AUCTION)
+                .startingPriceCr(new BigDecimal("2.00"))
+                .currentBidCr(new BigDecimal("2.00"))
+                .winningFranchise(f1)
+                .timerExpiresAt(Instant.now().minusSeconds(1))
+                .build();
+
+        when(auctionRepository.findAll()).thenReturn(List.of(auction));
+        when(auctionLotRepository.findById(lotId)).thenReturn(Optional.of(expiredLot));
+        when(franchiseRepository.findByLeagueIdOrderByCreatedAtAsc(leagueId)).thenReturn(List.of(f1));
+        when(playerPurchaseRepository.countByFranchiseId(f1.getId())).thenReturn(25L);
+
+        auctionService.processTimerTick();
+
+        assertEquals(LotStatus.SOLD, expiredLot.getStatus());
+        assertEquals(AuctionStatus.COMPLETED, auction.getStatus());
+        assertNull(auction.getCurrentLotId());
+    }
 }
